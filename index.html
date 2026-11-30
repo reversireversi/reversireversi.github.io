@@ -127,6 +127,22 @@
               <option value="0">none</option>
             </select>
           </label>
+          <label class="tr-book" title="When a line leaves the book. Ask: buttons to continue the line with Edax scores (exact from 20 empty squares on a phone, 24 on a computer; not exact before that) or to save the position for review. Always save: the position is saved for review at once (solved, or evaluated if it has more than 30 empty squares, in the background; it comes up once done). Stop: the line ends.">When out of book
+            <select id="opt-oob">
+              <option value="ask">Ask</option><option value="save">Always save for background solve</option><option value="stop">Stop</option>
+            </select>
+          </label>
+          <label class="tr-book" title="Saved positions with more than 30 empty squares cannot be solved exactly in reasonable time: Solve in background gives each one this long with Edax instead (not exact; the deepest level reached is used).">Background evaluation
+            <select id="opt-eval-min">
+              <option value="5">5 min</option><option value="10">10 min</option><option value="20">20 min</option>
+              <option value="30">30 min</option><option value="60">60 min</option>
+            </select>
+          </label>
+          <label class="tr-book" title="Out of book with Edax scores that are not exact (too many empty squares to solve): a move this many discs or less below the best counts as correct. Book and exact scores are always strict.">Not-exact tolerance
+            <select id="opt-tol">
+              <option value="0">0</option><option value="2">2</option><option value="4">4</option>
+            </select> discs
+          </label>
           <label title="Every saved position comes up again on this day at the latest. Leave empty for no deadline.">Review by
             <input type="date" id="opt-deadline">
           </label>
@@ -134,7 +150,7 @@
             <select id="opt-new-pct"></select>
           </label>
           <label title="Only drill saved positions: due ones first, then the rest, the longest unseen first. The line ends after the reviewed position."><input type="checkbox" id="opt-reviews-only"> Reviews only</label>
-          <label title="While the app is open, a second Edax solves saved positions that need exact scores (out of the book, and Endgame), so reviews of them start at once. Fewest empty squares first; until solved they are left out of the reviews (see the list at the bottom, where a position can be stopped). On a phone it pauses when the app is put away."><input type="checkbox" id="opt-bg-solve"> Solve in background</label>
+          <label title="While the app is open, a second Edax solves saved positions that need exact scores (out of the book, and Endgame), so reviews of them start at once. Positions with more than 30 empty squares get a timed Edax evaluation instead (not exact; see Background evaluation). Quickest first; until solved they are left out of the reviews (see the list at the bottom, where a position can be stopped). On a phone it pauses when the app is put away."><input type="checkbox" id="opt-bg-solve"> Solve in background</label>
         </div>
         <div class="feedback" id="train-feedback">Open your book, then press Start.</div>
         <div class="train-actions">

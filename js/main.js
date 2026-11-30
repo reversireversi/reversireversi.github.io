@@ -660,8 +660,16 @@ const srsNow = () => (mode === 'endgame' ? srsEnd : srsBook);
 const exactKey = (st) => 'x' + toEdaxBoard(st.board, st.toMove).replace(' ', '');
 const isExactKey = (k) => typeof k === 'string' && k[0] === 'x';
 const EXACT_WARN_MOVE = 36; // earlier than this, exact solving can take minutes
-// True while the line is scored by exact solve: Endgame, or a Train review of such a position.
-const exactLine = () => mode === 'endgame' || (mode === 'train' && !!T.review && isExactKey(T.review.key));
+// Out of book in Train (a review of such a position, or a line continued past the book): positions
+// with at most EXACT_LIMIT empty squares are solved exactly; above it Edax scores at your level and
+// time cap (not exact; a move within T.tol discs of the best counts as correct). A saved position
+// with at most SAVE_EXACT_MAX empty squares gets an exact solve in the background, one with more a
+// timed Edax evaluation (T.evalMin minutes, not exact).
+const EXACT_LIMIT = matchMedia('(pointer: coarse)').matches ? 20 : 24;
+const SAVE_EXACT_MAX = 30;
+const oobLine = () => mode === 'train' && (T.oob || (!!T.review && isExactKey(T.review.key)));
+// True while the line is scored by Edax instead of the book: Endgame, or Train out of book.
+const exactLine = () => mode === 'endgame' || oobLine();
 const END_SCORES = [-6, -4, -2, 0, 2, 4, 6, 8];
 const T = {
   phase: 'idle',          // idle | user | checking | trainer | wrong | end
@@ -681,6 +689,10 @@ const T = {
   newPct: store.get('newPct', 0), // Train: % chance of a new line even when reviews are due
   reviewPly: 0,           // move number of the reviewed position (cursor there)
   cap: store.get('trainCap', 3),          // seconds for Edax checks and play-on scores; 0 = none
+  oob: false,             // this line was continued past the book
+  oobMode: store.get('oobMode', 'ask'),   // when a Train line leaves the book: ask | save | stop
+  evalMin: store.get('evalMin', 20),      // background evaluation time per position (minutes)
+  tol: store.get('notExactTol', 2),       // not-exact Edax scores: within this many discs counts as correct
   lineColor: BLACK,
   retrying: false,
   review: null,           // review item being replayed, if any
@@ -853,10 +865,14 @@ $('import-file').onchange = async (e) => {
   // has the same exact scores).
   const impSolves = parse('ot.exactScores');
   const newSolves = Object.keys(impSolves).filter((k) => !(k in savedSolves) && typeof impSolves[k] === 'string');
+  // Background evaluations (not exact): added where this device has none, or replaced by a deeper one.
+  const impEvals = parse('ot.evalScores');
+  const newEvals = Object.keys(impEvals).filter((k) => impEvals[k] && typeof impEvals[k].m === 'string'
+    && (!savedEvals[k] || (impEvals[k].lv || 0) > (savedEvals[k].lv || 0)));
   // Other entries (settings, answers by move…) only where this device has none.
-  const others = Object.keys(b.data).filter((k) => k.startsWith('ot.') && k !== 'ot.lastExport' && k !== 'ot.exactScores'
+  const others = Object.keys(b.data).filter((k) => k.startsWith('ot.') && k !== 'ot.lastExport' && k !== 'ot.exactScores' && k !== 'ot.evalScores'
     && !stores.some(([, sk]) => sk === k) && typeof b.data[k] === 'string' && localStorage.getItem(k) === null);
-  const total = adds.reduce((n, a) => n + a.keys.length, 0) + newSolves.length;
+  const total = adds.reduce((n, a) => n + a.keys.length, 0) + newSolves.length + newEvals.length;
   if (!total && !others.length) {
     alert('Nothing to add: everything in this backup is already on this device.');
     return;
@@ -864,6 +880,7 @@ $('import-file').onchange = async (e) => {
   const when = b.exported ? fmtWhen(b.exported) : 'unknown date';
   const lines = adds.map((a) => `• ${a.keys.length} new ${a.label}${a.kept ? ` (${a.kept} already here, kept as they are)` : ''}`);
   if (newSolves.length) lines.push(`• ${newSolves.length} saved exact solves`);
+  if (newEvals.length) lines.push(`• ${newEvals.length} background evaluations (new, or deeper than the ones here)`);
   if (!confirm(`Import the backup from ${when}?\n\n${lines.join('\n')}\n\nNothing on this device is changed or deleted; only new positions are added.`)) return;
   let ok = true;
   for (const a of adds) {
@@ -874,6 +891,10 @@ $('import-file').onchange = async (e) => {
   if (newSolves.length) {
     for (const k of newSolves) savedSolves[k] = impSolves[k];
     try { localStorage.setItem('ot.exactScores', JSON.stringify(savedSolves)); } catch { ok = false; }
+  }
+  if (newEvals.length) {
+    for (const k of newEvals) savedEvals[k] = impEvals[k];
+    try { localStorage.setItem('ot.evalScores', JSON.stringify(savedEvals)); } catch { ok = false; }
   }
   for (const k of others) { try { localStorage.setItem(k, b.data[k]); } catch { ok = false; } }
   if (!ok) { alert('Could not save everything (storage full or blocked). Nothing already on this device was changed.'); return; }
@@ -1118,7 +1139,7 @@ function saveTab() {
     Object.assign(s, {
       phase: T.phase, fb: fb.innerHTML, fbClass: fb.className, buttons: BUTTONS.filter((id) => !$(id).hidden),
       anchor: T.anchor, last: T.last, lastWarn: T.lastWarn, line: T.line, retrying: T.retrying,
-      review: T.review, reviewPly: T.reviewPly, lineColor: T.lineColor,
+      review: T.review, reviewPly: T.reviewPly, lineColor: T.lineColor, oob: T.oob,
     });
   }
   tabState[mode] = s;
@@ -1129,7 +1150,7 @@ function restoreTrainTab() {
   if (!s || !s.phase) return false;
   Object.assign(T, {
     phase: s.phase, anchor: s.anchor, last: s.last, lastWarn: s.lastWarn, line: s.line,
-    retrying: s.retrying, review: s.review, reviewPly: s.reviewPly, lineColor: s.lineColor,
+    retrying: s.retrying, review: s.review, reviewPly: s.reviewPly, lineColor: s.lineColor, oob: !!s.oob,
   });
   $('train-feedback').innerHTML = s.fb;
   $('train-feedback').className = s.fbClass;
@@ -1138,7 +1159,7 @@ function restoreTrainTab() {
   // A move that was being checked is asked again; a pending trainer move is played now.
   if (T.phase === 'checking') userTurn();
   else if (T.phase === 'trainer') trainerTurn();
-  else if (T.phase === 'user' && exactLine()) solve(cur());
+  else if (T.phase === 'user' && exactLine()) scoreAll(cur());
   return true;
 }
 
@@ -1376,7 +1397,7 @@ function solve(st) {
     p = Promise.resolve({ moves, res: null });
     solveCache.set(board, p);
   }
-  if (!p && bgBusy && bgBusy.board === board) { // being solved in the background: wait for it
+  if (!p && bgBusy && bgBusy.exact && bgBusy.board === board) { // being solved in the background: wait for it
     p = bgBusy.promise.then((r) => (r.stale || r.error ? (solveCache.delete(board), solve(st)) : r));
     solveCache.set(board, p);
   }
@@ -1387,6 +1408,45 @@ function solve(st) {
       return solvedFrom(res);
     });
     solveCache.set(board, p);
+  }
+  return p;
+}
+const movesFrom = (v) => v.split(',').map((s) => { const [sq, score] = s.split(':').map(Number); return { sq, score }; });
+
+// Timed Edax evaluations of saved positions with too many empty squares for an exact solve
+// ('ot.evalScores', { edaxBoard: { m: 'sq:score,…' best first, lv: level reached, ms } }). Not
+// exact; kept apart from the exact scores. Dropped at start like those.
+const savedEvals = store.get('evalScores', {});
+{
+  const keep = (b) => srsBook.has('x' + b.replace(' ', '')) || srsEnd.has(b);
+  let dropped = false;
+  for (const b of Object.keys(savedEvals)) if (!keep(b) || !savedEvals[b] || typeof savedEvals[b].m !== 'string') { delete savedEvals[b]; dropped = true; }
+  if (dropped) store.set('evalScores', savedEvals);
+}
+const fmtMin = (ms) => `${Math.max(1, Math.round(ms / 60000))} min`;
+
+// Scores of every move in `st` for a line scored by Edax (Endgame, Train out of book):
+// exact (solve) when already solved, in Endgame, or with at most EXACT_LIMIT empty squares;
+// otherwise a saved background evaluation, or Edax at your level and time cap now (not exact).
+// Resolves to { moves (best first), exact, source } or { stale } / { error }.
+const evalCache = new Map(); // board -> promise of a not-exact result made while playing
+const exactFor = (st) => {
+  const b = toEdaxBoard(st.board, st.toMove);
+  return mode === 'endgame' || !!savedSolves[b] || solveCache.has(b) || emptiesOf(b) <= EXACT_LIMIT;
+};
+function scoreAll(st) {
+  const board = toEdaxBoard(st.board, st.toMove);
+  if (exactFor(st)) return solve(st).then((r) => (r.moves ? { ...r, exact: true, source: 'Edax exact solve' } : r));
+  const ev = savedEvals[board];
+  if (ev) return Promise.resolve({ moves: movesFrom(ev.m), exact: false, source: `Edax level ${ev.lv} (background, ${fmtMin(ev.ms)}), not exact` });
+  let p = evalCache.get(board);
+  if (!p) {
+    ensureEngine();
+    p = cappedAnalyze(board, level, 60, T.cap * 1000).then((r) => {
+      if (r.stale || r.error || !r.res || !r.res.moves || !r.res.moves.length) { evalCache.delete(board); return r.stale ? { stale: true } : { error: r.error || 'no result' }; }
+      return { moves: solvedFrom(r.res).moves, exact: false, source: `Edax level ${r.level}${r.capped ? ` (time cap ${T.cap} s)` : ''}, not exact` };
+    });
+    evalCache.set(board, p);
   }
   return p;
 }
@@ -1416,24 +1476,54 @@ const solveBoardOf = (srs, key) => (srs === srsEnd ? key : key[0] === 'x' && key
 // True while Background solve still has this review to solve: it is left out of the reviews until then.
 // Not when the setting is off, the solve failed or the position was stopped (those are solved
 // when reviewed, as before).
+// Background work a position still needs: an exact solve (at most SAVE_EXACT_MAX empty squares)
+// or a timed evaluation (more).
+const bgExact = (b) => emptiesOf(b) <= SAVE_EXACT_MAX;
+const needsBg = (b) => !savedSolves[b] && (bgExact(b) || !savedEvals[b]);
 function waitsForSolve(srs, key) {
   const b = bgOn && solveBoardOf(srs, key);
-  return !!b && !savedSolves[b] && !solveCache.has(b) && !bgFailed.has(b) && !bgStopped.has(b);
+  return !!b && needsBg(b) && !solveCache.has(b) && !bgFailed.has(b) && !bgStopped.has(b);
 }
-// Every review position that needs exact scores and has none saved: [{ board, srs, key, line }].
+// Every review position that still needs background work: [{ board, srs, key, line }].
 function bgPositions() {
   const out = new Map();
   for (const [k, it] of Object.entries(srsBook.items)) {
     const b = solveBoardOf(srsBook, k);
-    if (b && !savedSolves[b]) out.set(b, { board: b, srs: srsBook, key: k, line: it.line });
+    if (b && needsBg(b)) out.set(b, { board: b, srs: srsBook, key: k, line: it.line });
   }
-  for (const [k, it] of Object.entries(srsEnd.items)) if (!savedSolves[k] && !out.has(k)) out.set(k, { board: k, srs: srsEnd, key: k, line: it.line });
+  for (const [k, it] of Object.entries(srsEnd.items)) if (needsBg(k) && !out.has(k)) out.set(k, { board: k, srs: srsEnd, key: k, line: it.line });
   return [...out.values()];
 }
+// Rough time a job takes (only its order matters): exact solves about x2.5 per empty square
+// (PC ~45 s at 24; a phone ~10x slower), evaluations their time limit. Quickest first.
+const bgEstimate = (b) => (bgExact(b) ? 45000 * Math.pow(2.5, emptiesOf(b) - 24) * (coarse ? 10 : 1) : T.evalMin * 60000);
 function bgQueue() {
   return bgPositions().map((p) => p.board)
     .filter((b) => !solveCache.has(b) && !bgFailed.has(b) && !bgStopped.has(b) && !(bgBusy && bgBusy.board === b))
-    .sort((a, b) => emptiesOf(a) - emptiesOf(b));
+    .sort((a, b) => bgEstimate(a) - bgEstimate(b));
+}
+// Timed evaluation on the background worker: rising levels until the time limit; the deepest
+// finished level is kept (the first level always finishes). { moves, lv, ms } | { stale } | { error }.
+const EVAL_LEVELS = [8, 12, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40];
+async function bgEvaluate(board, eng) {
+  const capMs = T.evalMin * 60000, t0 = Date.now();
+  let best = null;
+  for (const lv of EVAL_LEVELS) {
+    const left = capMs - (Date.now() - t0);
+    if (best && left <= 0) break;
+    if (bgEngine !== eng) return { stale: true }; // stopped
+    const p = eng.analyze(board, lv, 60);
+    const id = eng.lastId();
+    let timer = 0;
+    const cap = new Promise((r) => { timer = setTimeout(() => r('cap'), Math.max(0, left)); });
+    const res = best ? await Promise.race([p, cap]) : await p;
+    clearTimeout(timer);
+    if (res === 'cap') { eng.abort(id); break; }
+    if (res.stale) return { stale: true };
+    if (res.error || !res.moves || !res.moves.length) { if (best) break; return { error: res.error || 'no result' }; }
+    best = { moves: solvedFrom(res).moves, lv };
+  }
+  return { ...best, ms: Date.now() - t0 };
 }
 // Stop: take the position out of background solving (its running solve is stopped). Solve again: undo.
 function bgSetStopped(board, stop) {
@@ -1457,14 +1547,23 @@ function bgKick() {
   if (!next) { bgStop(); renderBgStatus(); return; } // nothing to do: free the worker's memory
   if (!bgEngine) bgEngine = new Engine(() => {});
   const board = next;
-  const promise = bgEngine.analyze(board, 60, 60).then((res) => {
-    if (res.stale) return { stale: true };
-    if (res.error || !res.moves || !res.moves.length) { bgFailed.add(board); return { error: res.error || 'no result' }; }
-    const s = solvedFrom(res);
-    rememberBoardSolve(board, s.moves);
-    return s;
-  });
-  bgBusy = { board, started: Date.now(), promise };
+  const exact = bgExact(board);
+  const promise = exact
+    ? bgEngine.analyze(board, 60, 60).then((res) => {
+      if (res.stale) return { stale: true };
+      if (res.error || !res.moves || !res.moves.length) { bgFailed.add(board); return { error: res.error || 'no result' }; }
+      const s = solvedFrom(res);
+      rememberBoardSolve(board, s.moves);
+      return s;
+    })
+    : bgEvaluate(board, bgEngine).then((r) => {
+      if (r.stale) return r;
+      if (r.error) { bgFailed.add(board); return r; }
+      savedEvals[board] = { m: r.moves.map((m) => `${m.sq}:${m.score}`).join(','), lv: r.lv, ms: r.ms };
+      store.set('evalScores', savedEvals);
+      return r;
+    });
+  bgBusy = { board, started: Date.now(), promise, exact };
   renderBgStatus();
   promise.then(() => {
     if (bgBusy && bgBusy.board === board) bgBusy = null;
@@ -1486,12 +1585,13 @@ function renderBgList() {
   all.sort((a, b) => rank(a) - rank(b) || emptiesOf(a.board) - emptiesOf(b.board));
   if (!all.length) { el.innerHTML = '<div class="bg-empty">No saved positions waiting for exact scores.</div>'; return; }
   el.innerHTML = all.map((p) => {
-    const r = rank(p);
-    const status = r === 0 ? `solving <span id="bg-row-clock">${fmtClock(Date.now() - bgBusy.started)}</span>`
-      : r === 3 ? 'stopped (solved when reviewed)'
-      : r === 2 ? 'failed (solved when reviewed)'
+    const r = rank(p), ex = bgExact(p.board);
+    const whenReviewed = ex ? 'solved when reviewed' : 'scored when reviewed, not exact';
+    const status = r === 0 ? `${ex ? 'solving' : 'evaluating'} <span id="bg-row-clock">${fmtClock(Date.now() - bgBusy.started)}</span>${ex ? '' : ` of max ${T.evalMin} min`}`
+      : r === 3 ? `stopped (${whenReviewed})`
+      : r === 2 ? `failed (${whenReviewed})`
       : solveCache.has(p.board) ? 'being solved in the review'
-      : bgOn ? 'waiting' : 'waiting (Solve in background is off)';
+      : (ex ? 'waiting (exact solve)' : `waiting (Edax evaluation, max ${T.evalMin} min)`) + (bgOn ? '' : ', Solve in background is off');
     const moveNo = (p.line.match(/[a-h][1-8]/gi) || []).length + 1;
     const side = p.board[65] === 'X' ? 'Black' : 'White';
     const btn = r === 3 || r === 2 ? `<button data-b="${p.board}" data-act="again">Solve again</button>`
@@ -1517,12 +1617,16 @@ function renderBgStatus() {
   clearInterval(bgTimer);
   if (!bgOn) { el.hidden = true; return; }
   const left = bgQueue().length + (bgBusy ? 1 : 0);
-  const solved = Object.keys(savedSolves).length;
-  el.hidden = !bgBusy && !left && !solved;
-  if (!bgBusy) { el.textContent = left ? `Background solve: ${left} waiting.` : `Background solve: all saved positions solved (${solved}).`; return; }
+  const solved = Object.keys(savedSolves).length, evaluated = Object.keys(savedEvals).filter((b) => !savedSolves[b]).length;
+  el.hidden = !bgBusy && !left && !solved && !evaluated;
+  if (!bgBusy) {
+    el.textContent = left ? `Background solve: ${left} waiting.`
+      : `Background solve: all saved positions done (${solved} solved${evaluated ? `, ${evaluated} evaluated, not exact` : ''}).`;
+    return;
+  }
   const show = () => {
     const clock = fmtClock(Date.now() - bgBusy.started);
-    el.textContent = `Background solve: ${left} left · solving one with ${emptiesOf(bgBusy.board)} empty squares (${clock})`;
+    el.textContent = `Background solve: ${left} left · ${bgBusy.exact ? 'solving' : 'evaluating (Edax, not exact)'} one with ${emptiesOf(bgBusy.board)} empty squares (${clock}${bgBusy.exact ? '' : ` of max ${T.evalMin} min`})`;
     const row = $('bg-row-clock');
     if (row) row.textContent = clock;
   };
@@ -1607,6 +1711,8 @@ function startLine() {
   if (!book) { setFeedback('Open your book first.', 'bad'); return; }
   T.line = { correct: 0, total: 0 };
   T.retrying = false;
+  T.oob = false;
+  T.intro = '';
   ensureEngine();
   renderTrainStats(); // "Reviews due" counted now, as the review picked below
   if (mode === 'endgame') { startEndgame(); return; }
@@ -1627,8 +1733,11 @@ function startLine() {
       cursor = states.length - 1;
       T.reviewPly = cursor;
       render();
+      const b = toEdaxBoard(cur().board, cur().toMove);
       userTurn(`${rev.label}: you play <b>${colorName(item.color)}</b>.`
-        + (isExactKey(item.key) ? ' Not in the book: exact Edax scores, played to the end.' : ''));
+        + (!isExactKey(item.key) ? ''
+          : exactFor(cur()) ? ' Not in the book: exact Edax scores, played to the end.'
+          : ` Not in the book: ${savedEvals[b] ? `Edax level ${savedEvals[b].lv} (background evaluation)` : 'Edax at your level and time cap'}, not exact, until ${EXACT_LIMIT} empty squares; played to the end.`));
       return;
     }
   }
@@ -1759,19 +1868,67 @@ function endLine(reason) {
     result = ` You (${colorName(T.lineColor)}) ${d > 0 ? 'win' : d < 0 ? 'lose' : 'draw'} ${Math.max(black, white)}–${Math.min(black, white)}`
       + ` (<b>${fmtScore(d)}</b>).`;
   }
-  setFeedback(`${lastHtml()}${reason}${result}${lastBook}<span class="sub">This line: ${l.correct}/${l.total} correct.</span>`, 'end');
+  setAnchor();
+  const offer = reason === OUT_OF_BOOK && mode === 'train' && !exactLine() ? oobOffer() : '';
+  setFeedback(`${lastHtml()}${reason}${result}${lastBook}${offer}<span class="sub">This line: ${l.correct}/${l.total} correct.</span>`, 'end');
   showButtons('btn-train-next', 'btn-train-copy');
   renderTrainStats();
-  setAnchor();
   renderExplore();
   requestAnalysis();
 }
 
+// ---------- Train: a line that leaves the book ----------
+// "When out of book" (T.oobMode): ask (Continue / Save buttons), save (saved at once), stop.
+// Continue: the line goes on scored by Edax (exact up to EXACT_LIMIT empty squares, else not
+// exact). Save: the position goes into the review list (Box 0) and is solved (up to
+// SAVE_EXACT_MAX empty squares) or evaluated in the background; it comes up once that is done.
+const oobPos = () => T.anchor.states[T.anchor.cursor];
+const oobLineText = () => T.anchor.states.slice(1, T.anchor.cursor + 1).map((s) => sqName(s.move)).join('');
+function oobSave() {
+  const st = oobPos(), key = exactKey(st);
+  if (srsBook.has(key)) return 'Already in review (kept as it is).';
+  srsBook.add(key, oobLineText(), T.lineColor);
+  posStats.markSaved(key);
+  posStats.flag(key, FLAG_REMOVED, false);
+  renderTrainStats();
+  bgKick();
+  const e = emptiesOf(toEdaxBoard(st.board, st.toMove));
+  const job = e <= SAVE_EXACT_MAX ? 'solved' : `evaluated (Edax, up to ${T.evalMin} min, not exact)`;
+  return 'Saved for review (Box 0)' + (bgOn ? `: it comes up once ${job} in the background.` : '. Solve in background is off: it comes up as a normal review.');
+}
+function oobOffer() {
+  if (T.oobMode === 'stop') return '';
+  if (T.oobMode === 'save') return `<span class="sub oob">${oobSave()}</span>`;
+  const st = oobPos(), e = emptiesOf(toEdaxBoard(st.board, st.toMove));
+  const exactNow = e <= EXACT_LIMIT;
+  const saved = srsBook.has(exactKey(st));
+  return `<span class="sub oob">${e} empty squares: `
+    + (exactNow ? 'continue with exact Edax scores?' : `continue with Edax scores, not exact until ${EXACT_LIMIT} empty squares, or save it for review?`)
+    + `<br><button class="save-review" data-oob="go">${exactNow ? 'Continue this line' : 'Continue (Edax, not exact)'}</button>`
+    + (exactNow ? '' : saved ? ' <em class="saved-review">Already in review</em>'
+      : ` <button class="save-review" data-oob="save">${e <= SAVE_EXACT_MAX ? 'Save for background solve' : 'Save without exact scores'}</button>`)
+    + '</span>';
+}
+function oobContinue() {
+  if (T.phase !== 'end' || !T.anchor) return;
+  restoreAnchor();
+  clearMarks();
+  T.oob = true;
+  T.phase = 'idle';
+  renderExplore();
+  const st = cur();
+  const how = exactFor(st) ? 'exact Edax scores' : `Edax scores at your level and time cap (not exact) until ${EXACT_LIMIT} empty squares, then exact`;
+  T.last = null;
+  userTurn(`Out of book, continuing: ${how}.`); // the trainer moves first if it is its turn
+}
+
 function userTurn(intro = '') {
   const st = cur();
+  intro = intro || T.intro || ''; // kept over a trainer move first (a saved position with the trainer to move)
+  T.intro = '';
   if (st.over) { endLine('Game over.'); return; }
-  if (st.toMove !== T.lineColor) { trainerTurn(); return; }
-  if (exactLine()) solve(st); // start solving while you think
+  if (st.toMove !== T.lineColor) { T.intro = intro; if (intro) setFeedback(intro); trainerTurn(); return; }
+  if (exactLine()) scoreAll(st); // start solving (or evaluating) while you think
   else {
     const info = probe(st);
     if (!info || !info.moves.some((m) => m.sq < 64)) { endLine(OUT_OF_BOOK); return; }
@@ -1791,13 +1948,15 @@ function trainerTurn() {
   const st = cur();
   if (st.over) { endLine('Game over.'); return; }
   if (st.toMove === T.lineColor) { userTurn(); return; }
-  // Reviews only: the line ends once the reviewed position is answered.
-  if (T.reviewsOnly && T.review && cursor > T.reviewPly) { endLine('Review done.'); return; }
+  // Reviews only: the line ends once the reviewed position is answered (a saved position with
+  // the trainer to move: after your answer to its reply).
+  const reviewed = T.review && states[T.reviewPly] && states[T.reviewPly].toMove !== T.lineColor ? T.reviewPly + 1 : T.reviewPly;
+  if (T.reviewsOnly && T.review && cursor > reviewed) { endLine('Review done.'); return; }
   if (exactLine()) { endTrainerTurn(st); return; }
   const info = probe(st);
   if (!info) { endLine(OUT_OF_BOOK); return; }
   const cands = opponentCandidates(info, T.margin, T.floor);
-  if (!cands.length) { endLine(OUT_OF_BOOK); return; }
+  if (!cands.length) { endLine(OUT_OF_BOOK); return; } // no book move left for the trainer
   T.phase = 'trainer';
   T.timer = setTimeout(() => {
     pushMove(pickRandom(cands).sq);
@@ -1814,7 +1973,7 @@ async function endTrainerTurn(st) {
   let r;
   for (let tries = 0; tries < 3; tries++) { // a superseded solve comes back stale: ask again
     const slow = setTimeout(() => { if (T.lineId === id && cur() === st) setFeedback(lastHtml() + 'Trainer is thinking…'); }, 600);
-    r = await solve(st);
+    r = await scoreAll(st);
     clearTimeout(slow);
     if (T.lineId !== id || cur() !== st || !exactLine()) return;
     if (!r.stale) break;
@@ -1981,6 +2140,12 @@ function reviewButtons({ key, line, color, mistake, done = '' }) {
 $('train-feedback').addEventListener('click', (e) => {
   const b = e.target.closest('[data-open]');
   if (b) openWorst(b.dataset.open, b.dataset.line);
+  const o = e.target.closest('[data-oob]');
+  if (o) {
+    if (o.dataset.oob === 'go') oobContinue();
+    else if (T.anchor) o.closest('.oob').innerHTML = oobSave();
+    return;
+  }
   const r = e.target.closest('[data-rv]');
   if (!r) return;
   const box = r.closest('.rv');
@@ -2008,19 +2173,22 @@ $('train-feedback').addEventListener('click', (e) => {
 async function endClick(st, sq) {
   const id = T.lineId;
   T.phase = 'checking';
-  const slow = setTimeout(() => { if (T.lineId === id && T.phase === 'checking') setFeedback('Solving…'); }, 150);
+  const exact = exactFor(st);
+  const slow = setTimeout(() => { if (T.lineId === id && T.phase === 'checking') setFeedback(exact ? 'Solving…' : 'Checking (Edax, not exact)…'); }, 150);
   let r;
   for (let tries = 0; tries < 3; tries++) {
-    r = await solve(st);
+    r = await scoreAll(st);
     if (T.lineId !== id || !exactLine() || cur() !== st) { clearTimeout(slow); return; }
     if (!r.stale) break;
   }
   clearTimeout(slow);
   const mine = r.moves && r.moves.find((m) => m.sq === sq);
   if (!mine) { T.phase = 'user'; setFeedback('Could not score that move. Try again.', 'bad'); return; }
-  rememberSolve(st, r.moves); // kept while the position is in a review list
+  if (r.exact) rememberSolve(st, r.moves); // kept while the position is in a review list
   const best = r.moves[0].score;
-  const correct = mine.score === best;
+  // Not-exact scores: a move within T.tol discs of the best counts as correct.
+  const tolUsed = !r.exact && mine.score < best && mine.score >= best - T.tol;
+  const correct = mine.score === best || tolUsed;
   const ply = cursor + 1;
   const train = mode === 'train'; // a Train review of a position not in the book
   const srs = srsNow();
@@ -2045,10 +2213,15 @@ async function endClick(st, sq) {
     const others = bestMoves.filter((m) => m.sq !== sq).map((m) => sqName(m.sq));
     T.lastWarn = false;
     const shown = sc(mine.score); // hidden while playing when Show scores is off
-    T.last = `<b>${ply}.${sqName(sq)}${shown}</b>: correct.` + (others.length ? ` Also best: ${others.join(', ')}.` : '')
+    const verdict = tolUsed
+      ? `counted as correct, within ${T.tol} disc${T.tol === 1 ? '' : 's'} of the best (${bestMoves.map((m) => sqName(m.sq) + sc(m.score)).join(', ')})`
+      : 'correct';
+    const note = r.exact ? '' : ` Scores: ${r.source}.`;
+    T.last = `<b>${ply}.${sqName(sq)}${shown}</b>: ${verdict}.` + (others.length && !tolUsed ? ` Also best: ${others.join(', ')}.` : '') + note
       + (train ? mistakeCount(key, true, lineSoFar()) : '');
-    setFeedback(`<b>${sqName(sq)}${shown}</b>: correct.`
-      + (others.length ? `<span class="sub">Also best: ${others.join(', ')}</span>` : ''), 'good');
+    setFeedback(`<b>${sqName(sq)}${shown}</b>: ${verdict}.`
+      + (others.length && !tolUsed ? `<span class="sub">Also best: ${others.join(', ')}</span>` : '')
+      + (note ? `<span class="sub">${note.trim()}</span>` : ''), tolUsed ? 'warn' : 'good');
     pushMove(sq);
     T.phase = 'trainer';
     T.timer = setTimeout(trainerTurn, 650);
@@ -2067,7 +2240,10 @@ async function endClick(st, sq) {
   const loss = best - mine.score;
   setFeedback(`<b>${sqName(sq)} ${fmtScore(mine.score)}</b> loses ${loss} disc${loss === 1 ? '' : 's'}.`
     + ` Best: <b>${bestMoves.map((m) => sqName(m.sq) + ' ' + fmtScore(m.score)).join(', ')}</b>`
-    + '<span class="sub">Score source: Edax exact solve. This position is saved for review.</span>'
+    + `<span class="sub">Score source: ${r.source || 'Edax exact solve'}. This position is saved for review`
+    + (train && waitsForSolve(srs, key)
+      ? ` (it comes up once ${emptiesOf(toEdaxBoard(st.board, st.toMove)) <= SAVE_EXACT_MAX ? 'solved' : 'evaluated'} in the background)` : '')
+    + '.</span>'
     + (train ? mistakeCount(key) : ''), 'bad');
   showButtons('btn-train-retry', 'btn-train-accept', 'btn-train-best', 'btn-train-next', 'btn-train-copy');
 }
@@ -2176,6 +2352,12 @@ $('opt-bg-solve').onchange = (e) => {
   if (bgOn) bgKick(); else bgStop();
   renderStatsLine(); // held-back reviews count as due again when the setting is off
 };
+$('opt-oob').value = T.oobMode;
+$('opt-oob').onchange = (e) => { T.oobMode = e.target.value; store.set('oobMode', T.oobMode); };
+$('opt-eval-min').value = String(T.evalMin);
+$('opt-eval-min').onchange = (e) => { T.evalMin = Number(e.target.value); store.set('evalMin', T.evalMin); renderBgStatus(); };
+$('opt-tol').value = String(T.tol);
+$('opt-tol').onchange = (e) => { T.tol = Number(e.target.value); store.set('notExactTol', T.tol); };
 $('opt-train-cap').value = String(T.cap);
 $('opt-train-cap').onchange = (e) => { T.cap = Number(e.target.value); store.set('trainCap', T.cap); };
 $('btn-train-start').onclick = startLine;
@@ -2327,8 +2509,10 @@ $('btn-add-review').onclick = () => {
     const n = cursor + 1; // your move number there
     showAddReview('This position is not in the book. Still add? '
       + `<button class="small" data-exact="1">Yes</button> <button class="small" data-box0="">No</button>`
-      + '<span class="sub">In Train it is checked by exact Edax solve and played to the end.'
-      + (n < EXACT_WARN_MOVE ? ` <b>Move ${n} is early: each exact solve can take minutes.</b>` : '') + '</span>');
+      + '<span class="sub">In Train it is played to the end with Edax scores: exact from '
+      + `${EXACT_LIMIT} empty squares on this device; before that, a background solve (up to ${SAVE_EXACT_MAX} empty squares)`
+      + ' or a timed background evaluation (not exact) is used for this position, and the rest of the line is scored by Edax, not exact.'
+      + (n < EXACT_WARN_MOVE ? ` <b>Move ${n} is early: a background solve can take hours.</b>` : '') + '</span>');
     return;
   }
   addToReview(book.recordKey(hit.index), st.toMove);
