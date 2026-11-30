@@ -146,6 +146,16 @@
           <label title="Every saved position comes up again on this day at the latest. Leave empty for no deadline.">Review by
             <input type="date" id="opt-deadline">
           </label>
+          <div class="review-times" title="How long a saved position waits in each review box before it comes up again (Train and Endgame). Box 0: after a mistake or Save for review; each correct review moves it up one box. Write times like 10m, 1h, 1d, 1w, 1mo; each box at least as long as the one before. Saved positions are not changed: changing back restores everything.">
+            <span>Review times</span>
+            <select id="opt-rt-preset">
+              <option value="tournament">Tournament</option><option value="medium">Medium</option>
+              <option value="long">Long term</option><option value="custom">Custom</option>
+            </select>
+            <span class="rt-boxes" id="rt-boxes"></span>
+            <button id="btn-rt-reset" type="button">Reset</button>
+            <span class="rt-msg" id="rt-msg"></span>
+          </div>
           <label class="tr-book" title="Chance that Next line starts a new line from the start even when reviews are due. 0% = due reviews always come first.">New lines when reviews due
             <select id="opt-new-pct"></select>
           </label>

@@ -5,7 +5,8 @@ import {
 import { Engine, toEdaxBoard } from './engine.js';
 import { Book, toStored, fromStored } from './book.js';
 import {
-  Repetition, PositionStats, INTERVALS, opponentCandidates, withinMargin, pickRandom,
+  Repetition, PositionStats, INTERVALS, DEFAULT_INTERVALS, setIntervals, validIntervals,
+  opponentCandidates, withinMargin, pickRandom,
   dailyHistory, FLAG_FIXED, FLAG_REMOVED, storageIssue, reportStorage,
 } from './train.js';
 import { dbGet, dbPut, dbDelete, askPersist } from './device-store.js';
@@ -650,6 +651,7 @@ $('opt-level').onchange = (e) => { level = Number(e.target.value); store.set('le
 let mode = 'analyse';            // analyse | train | endgame
 const isTrain = () => mode === 'train' || mode === 'endgame';
 // Separate review lists: book positions (Train) and endgame positions (Train Endgame).
+setIntervals(store.get('reviewTimes', null)); // "Review times" (Train and Endgame); default if none or not valid
 const srsBook = new Repetition();
 const srsEnd = new Repetition('ot.srsEnd');
 const posStats = new PositionStats(); // Train: answers per position (top 10 mistakes)
@@ -2320,6 +2322,56 @@ function setDeadline(text) {
 $('opt-deadline').value = store.get('deadline', DEFAULT_DEADLINE);
 setDeadline($('opt-deadline').value);
 $('opt-deadline').onchange = (e) => { store.set('deadline', e.target.value); setDeadline(e.target.value); renderTrainStats(); };
+
+// Review times: how long each review box waits (Train and Endgame share them). Saved positions are
+// not changed (their due times are worked out from these, see baseDue in train.js). A change that
+// makes more positions due now is confirmed first.
+const RT_DAY = 864e5;
+const RT_PRESETS = {
+  tournament: DEFAULT_INTERVALS,
+  medium: [10 * 60e3, 3600e3, RT_DAY, 3 * RT_DAY, 7 * RT_DAY],
+  long: [10 * 60e3, RT_DAY, 3 * RT_DAY, 7 * RT_DAY, 30 * RT_DAY],
+};
+const RT_UNITS = [['mo', 30 * RT_DAY], ['w', 7 * RT_DAY], ['d', RT_DAY], ['h', 3600e3], ['m', 60e3]];
+const fmtTime = (ms) => { for (const [u, v] of RT_UNITS) if (ms % v === 0) return ms / v + u; return Math.round(ms / 60e3) + 'm'; };
+// "10m", "1h", "1.5d", "2w", "1mo" -> ms, or null.
+function parseTime(text) {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(mo|min|m|h|d|w)\s*$/i.exec(text || '');
+  if (!m) return null;
+  const unit = m[2].toLowerCase() === 'min' ? 'm' : m[2].toLowerCase();
+  const ms = Math.round(Number(m[1].replace(',', '.')) * RT_UNITS.find(([u]) => u === unit)[1] / 60e3) * 60e3;
+  return ms > 0 ? ms : null;
+}
+const presetOf = (times) => Object.keys(RT_PRESETS).find((k) => RT_PRESETS[k].every((t, i) => t === times[i])) || 'custom';
+function renderReviewTimes() {
+  $('opt-rt-preset').value = presetOf(INTERVALS);
+  $('rt-boxes').innerHTML = INTERVALS.map((t, b) => `<label title="Box ${b}">${b}<input type="text" inputmode="text" data-box="${b}" value="${fmtTime(t)}"></label>`).join('');
+  $('rt-msg').textContent = '';
+}
+function applyReviewTimes(times) {
+  if (!validIntervals(times)) {
+    $('rt-msg').textContent = 'Each box needs at least 1 minute and at least as long as the box before. Nothing was changed.';
+    return false;
+  }
+  const a = srsBook.newlyDue(times), b = srsEnd.newlyDue(times);
+  if (a + b > 0 && !confirm(`With these review times ${a + b} more saved position${a + b === 1 ? ' is' : 's are'} due now `
+    + `(Train ${a}, Endgame ${b}). Change the review times?`)) { renderReviewTimes(); return false; }
+  setIntervals(times);
+  store.set('reviewTimes', INTERVALS.slice());
+  renderReviewTimes();
+  if (isTrain()) renderTrainStats();
+  return true;
+}
+renderReviewTimes();
+$('opt-rt-preset').onchange = (e) => { if (RT_PRESETS[e.target.value]) applyReviewTimes(RT_PRESETS[e.target.value].slice()); };
+$('btn-rt-reset').onclick = () => applyReviewTimes(DEFAULT_INTERVALS.slice());
+$('rt-boxes').addEventListener('change', () => {
+  const inputs = [...$('rt-boxes').querySelectorAll('input')];
+  const times = inputs.map((el) => parseTime(el.value));
+  inputs.forEach((el, i) => el.classList.toggle('bad', times[i] === null));
+  if (times.includes(null)) { $('rt-msg').textContent = 'Write times like 10m, 1h, 1d, 1w or 1mo. Nothing was changed.'; return; }
+  applyReviewTimes(times);
+});
 $('opt-reviews-only').checked = T.reviewsOnly;
 $('opt-reviews-only').onchange = (e) => {
   T.reviewsOnly = e.target.checked;

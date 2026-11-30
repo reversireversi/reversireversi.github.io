@@ -2,8 +2,29 @@
 
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 // Leitner boxes: a miss goes to box 0 (back in 10 minutes); each correct review moves up one box.
-// Short steps, for the weeks before a tournament.
-export const INTERVALS = [10 * MIN, 1 * HOUR, 1 * DAY, 2 * DAY, 4 * DAY];
+// The times are a setting ("Review times"); the default is short steps, for the weeks before a tournament.
+// A position's due time is worked out from when it last changed box and the time of that box
+// (see baseDue), so changing the times never rewrites saved positions, and changing them back
+// gives exactly what was there before.
+export const DEFAULT_INTERVALS = [10 * MIN, 1 * HOUR, 1 * DAY, 2 * DAY, 4 * DAY];
+export const INTERVALS = DEFAULT_INTERVALS.slice(); // current times, changed in place by setIntervals
+// times: 5 durations (ms), each at least as long as the one before. Returns false (and keeps the
+// current times) if they are not valid.
+export function validIntervals(times) {
+  return Array.isArray(times) && times.length === INTERVALS.length
+    && times.every((t, i) => Number.isFinite(t) && t >= MIN && (i === 0 || t >= times[i - 1]));
+}
+export function setIntervals(times) {
+  if (!validIntervals(times)) return false;
+  INTERVALS.splice(0, INTERVALS.length, ...times);
+  return true;
+}
+// Due time from the current box times: last change of box + that box's time. Positions without
+// a "last" time (very old data) keep the due time they have.
+export function baseDue(it, times = INTERVALS) {
+  if (!it.last) return it.due;
+  return it.last + times[Math.min(Math.max(it.box || 0, 0), times.length - 1)];
+}
 const VERSION = '2'; // stored items re-timed to the current INTERVALS
 const HISTORY_MAX = 200; // answers logged per position (Train history in Analyse)
 export const FLAG_SAVED = 1, FLAG_FIXED = 2, FLAG_REMOVED = 4;
@@ -63,10 +84,15 @@ export class Repetition {
 
   save() { return saveItems(this.storageKey, this.items, this.loadOk); }
 
-  // When the item is due, with the deadline applied.
-  dueAt(it) {
-    const d = this.deadline;
-    return d && (it.last || 0) < d && it.due > d ? d : it.due;
+  // When the item is due (current box times), with the deadline applied. times: other box times,
+  // to see what a change of the setting would do.
+  dueAt(it, times = INTERVALS) {
+    const d = this.deadline, due = baseDue(it, times);
+    return d && (it.last || 0) < d && due > d ? d : due;
+  }
+  // How many saved positions are due at `now` with these box times but not with the current ones.
+  newlyDue(times, now = Date.now()) {
+    return Object.values(this.items).filter((it) => this.dueAt(it, times) <= now && this.dueAt(it) > now).length;
   }
 
   // key: book position id; line: transcript reaching it; color: side the user plays there (1/2).

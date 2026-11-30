@@ -393,6 +393,18 @@ body.training .mv { cursor: default; }
 .train-setup { display: flex; flex-wrap: wrap; gap: 10px 16px; font-size: 12px; color: var(--muted); margin-bottom: 12px; }
 .train-setup label { display: flex; align-items: center; gap: 6px; }
 .train-setup label.disabled { opacity: .4; }
+.review-times { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.rt-boxes { display: flex; flex-wrap: wrap; gap: 4px; }
+.rt-boxes label { gap: 2px !important; }
+.rt-boxes input {
+  width: 3.6em; padding: 3px 4px; font: inherit; font-size: 13px; text-align: center;
+  color: var(--text); background: #16181b; border: 1px solid #3a3f45; border-radius: 6px;
+}
+@media (pointer: coarse) { .rt-boxes input { font-size: 16px; } } /* no zoom-in when tapped on a phone */
+.rt-boxes input.bad { outline: 1px solid #ff6f61; }
+.review-times button { padding: 2px 8px; font-size: 12px; }
+.rt-msg { color: #ff6f61; flex-basis: 100%; }
+.rt-msg:empty { display: none; }
 .feedback {
   min-height: 64px;
   padding: 12px 14px;
