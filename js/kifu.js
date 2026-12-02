@@ -48,8 +48,8 @@ async function entryBytes(e) {
 // ---------- SGF (as KifuBox writes it) ----------
 const START = initialState().board;
 function parseSgf(t) {
-  const g = { pb: '', pw: '', dt: '', xt: '', moves: [], standard: true };
-  for (const m of t.matchAll(/(PB|PW|DT|XT)\[([^\]]*)\]/g)) {
+  const g = { pb: '', pw: '', dt: '', xt: '', re: '', br: '', wr: '', ev: '', moves: [], standard: true };
+  for (const m of t.matchAll(/(PB|PW|DT|XT|RE|BR|WR|EV)\[([^\]]*)\]/g)) {
     const k = m[1].toLowerCase();
     if (!g[k]) g[k] = m[2].trim();
   }
@@ -67,12 +67,36 @@ function parseSgf(t) {
   return g;
 }
 const sqOf = (s) => (s.charCodeAt(0) - 97) + 8 * (s.charCodeAt(1) - 49);
+// Othello Quest rank as a number: 1d = 1, 8d = 8, 1k = 0, 2k = -1 … (null: no rank).
+function rankNum(r) {
+  const m = /^(\d+)\s*([dk])/i.exec(r || '');
+  if (!m) return null;
+  return m[2].toLowerCase() === 'd' ? Number(m[1]) : 1 - Number(m[1]);
+}
+// Kind of game for the win % filter, with the opponent's rank:
+// '1' / '5' Othello Quest 1 / 5 min, 'q' other Othello Quest, 't' no rank (tournaments and others).
+function gameKind(g, me) {
+  const r = rankNum(me === BLACK ? g.wr : g.br);
+  if (r === null) return { t: 't', r: '' };
+  return { t: /1\s*min/i.test(g.ev) ? '1' : /5\s*min/i.test(g.ev) ? '5' : 'q', r };
+}
+// Game result for `me` from RE[...]: 1 won, 0.5 draw, 0 lost, null unknown.
+function resultFor(re, me) {
+  const r = (re || '').trim().toUpperCase();
+  if (!r) return null;
+  if (r === '0' || r.startsWith('DRAW') || /^[BW]\+0$/.test(r)) return 0.5;
+  const w = r[0] === 'B' ? BLACK : r[0] === 'W' ? WHITE : 0;
+  return w ? (w === me ? 1 : 0) : null;
+}
 const dayOf = (dt) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dt || ''); return m ? Number(m[1] + m[2] + m[3]) : 0; };
 
 // ---------- Scan ----------
 // Returns { games, mine, dup, other, newest, positions: [{ k, c, n, r, l, d, e: [[loss|-1, day, storedSq]] }] }
 // k: book position id, c: your colour, n: move number, r: times you were to move there,
-// l: moves leading there (newest game), e: your mistakes there (-1 = left the book).
+// l: moves leading there (newest game), e: your mistakes there (-1 = left the book),
+// b: best book value there, m: every move you played there { storedSq: { n, v, w: { 'kind|rank|opponent': [points, games] } } }
+// (see gameKind; opponent = index in opps). opps: [{ n: name, g: games, r: latest OQ rank or null, t: tournament games }]
+// (b, m and opps only in imports made with this version).
 export async function scanKbz(file, book, names, onProgress = () => {}) {
   onProgress('Opening the backup…');
   const outer = zipEntries(new Uint8Array(await file.arrayBuffer()));
@@ -89,6 +113,7 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
   const nameSet = new Set(names);
   const stats = new Map(), seen = new Set();
   const res = { games: files.length, mine: 0, dup: 0, other: 0, newest: '' };
+  const opps = [], oppIndex = new Map(); // opponent name -> index in opps
   const BATCH = 250;
   for (let i = 0; i < files.length; i += BATCH) {
     const texts = await Promise.all(files.slice(i, i + BATCH).map(async (e) => {
@@ -99,6 +124,7 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
     await new Promise((r) => setTimeout(r, 0)); // keep the page responsive
   }
   res.positions = [...stats.values()].filter((p) => p.e.length);
+  res.opps = opps.map(({ n, g, r, t }) => ({ n, g, r, t }));
   return res;
 
   function scanGame(t) {
@@ -113,6 +139,16 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
     res.mine++;
     if (g.xt > res.newest) res.newest = g.xt;
     const day = dayOf(g.dt);
+    const won = resultFor(g.re, me);
+    const kind = gameKind(g, me);
+    const oppName = (me === BLACK ? g.pw : g.pb) || '(no name)';
+    let oi = oppIndex.get(oppName);
+    if (oi === undefined) { oi = opps.length; oppIndex.set(oppName, oi); opps.push({ n: oppName, g: 0, r: null, rd: '', t: false }); }
+    const op = opps[oi];
+    op.g++;
+    if (kind.t === 't') op.t = true;
+    else if (g.xt >= op.rd) { op.r = kind.r; op.rd = g.xt; } // latest OQ rank
+    const wkey = `${kind.t}|${kind.r}|${oi}`;
     let st = initialState(), line = '';
     for (let ply = 0; ply < g.moves.length; ply++) {
       const { c, sq } = g.moves[ply];
@@ -123,11 +159,16 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
         const info = book.decode(hit.index, hit.symmetry);
         const key = book.recordKey(hit.index);
         let p = stats.get(key);
-        if (!p) { p = { k: key, c: me, n: ply + 1, r: 0, l: line, d: 0, e: [] }; stats.set(key, p); }
+        const best = Math.max(...info.moves.map((m) => m.score));
+        if (!p) { p = { k: key, c: me, n: ply + 1, r: 0, l: line, d: 0, b: best, e: [], m: {} }; stats.set(key, p); }
         p.r++;
         if (day >= p.d) { p.d = day; p.l = line; p.c = me; p.n = ply + 1; }
-        const best = Math.max(...info.moves.map((m) => m.score));
         const mv = info.moves.find((m) => m.sq === sq);
+        // Every move you played here: { n: times, v: book value or null, w: { kind: [points (win 1, draw ½), games with a result] } }
+        const ss = toStored(sq, hit.symmetry);
+        const pm = p.m[ss] || (p.m[ss] = { n: 0, v: mv ? mv.score : null, w: {} });
+        pm.n++;
+        if (won !== null) { const w = pm.w[wkey] || (pm.w[wkey] = [0, 0]); w[0] += won; w[1]++; }
         if (mv) { if (best - mv.score > 0) p.e.push([best - mv.score, day, toStored(sq, hit.symmetry)]); }
         else if (info.nLink > 0) p.e.push([-1, day, toStored(sq, hit.symmetry)]);
       }
@@ -153,7 +194,9 @@ export function initKifu(deps) {
   let shownCount = 50;
   let open = null;      // key of the expanded row
   const decisions = () => store.get('kifuDecisions', {});
-  const F = Object.assign({ loss: 1, times: 2, share: 25, since: 0, moves: 'all', left: true, decided: true }, store.get('kifuFilter', {}));
+  const F = Object.assign({ loss: 1, times: 2, share: 25, since: 0, moves: 'all', left: true, decided: true,
+    wOpp: 'rank', wOne: '', wRank: -99, wType: 'all', wTour: 'all' }, store.get('kifuFilter', {}));
+  if (typeof F.wTour === 'boolean') F.wTour = F.wTour ? 'all' : 'none'; // saved by the first version of this filter
 
   // Names
   $('kifu-names').value = (store.get('kifuNames', []) || []).join(', ');
@@ -244,22 +287,37 @@ export function initKifu(deps) {
   function showPage(on) {
     document.body.classList.toggle('kifu-view', on);
     $('kifu-page').hidden = !on;
-    if (on) { shownCount = 50; open = null; syncFilters(); renderList(); }
+    if (on) { shownCount = 50; open = null; syncFilters(); renderList(); renderOpps(); }
     else renderInfo();
     window.scrollTo(0, 0);
   }
-  const SEL = { 'kf-loss': 'loss', 'kf-times': 'times', 'kf-share': 'share', 'kf-since': 'since', 'kf-moves': 'moves' };
+  const SEL = { 'kf-loss': 'loss', 'kf-times': 'times', 'kf-share': 'share', 'kf-since': 'since', 'kf-moves': 'moves',
+    'kf-wopp': 'wOpp', 'kf-wrank': 'wRank', 'kf-wtype': 'wType', 'kf-wtour': 'wTour' };
+  const TEXT = new Set(['moves', 'wOpp', 'wType', 'wTour']);
+  const BOX = { 'kf-left': 'left', 'kf-decided': 'decided' };
+  const WIN_ONLY = new Set(['wOpp', 'wRank', 'wType', 'wTour']); // change only the win % figures: the list stays as it is
   function syncFilters() {
+    if (F.wOpp === 'one' && !F.wOne) F.wOpp = 'rank';
     for (const [id, k] of Object.entries(SEL)) $(id).value = String(F[k]);
-    $('kf-left').checked = F.left;
-    $('kf-decided').checked = F.decided;
+    for (const [id, k] of Object.entries(BOX)) $(id).checked = F[k];
+    // Show only the choices that matter for the chosen kind of opponents.
+    $('kf-wrank-l').hidden = F.wOpp !== 'rank';
+    $('kf-wtour-l').hidden = F.wOpp !== 'rank';
+    $('kf-wtype-l').hidden = F.wOpp === 'one';
+    $('kf-wone').hidden = F.wOpp !== 'one';
+    $('kf-wone').textContent = F.wOpp === 'one' ? `Only against ${F.wOne}` : '';
+    $('kf-wopp').querySelector('option[value="one"]').disabled = !F.wOne;
   }
   for (const [id, k] of Object.entries(SEL)) {
-    $(id).onchange = (e) => { F[k] = k === 'moves' ? e.target.value : Number(e.target.value); saveFilter(); };
+    $(id).onchange = (e) => { F[k] = TEXT.has(k) ? e.target.value : Number(e.target.value); saveFilter(k); };
   }
-  $('kf-left').onchange = (e) => { F.left = e.target.checked; saveFilter(); };
-  $('kf-decided').onchange = (e) => { F.decided = e.target.checked; saveFilter(); };
-  function saveFilter() { store.set('kifuFilter', F); shownCount = 50; open = null; renderList(); }
+  for (const [id, k] of Object.entries(BOX)) $(id).onchange = (e) => { F[k] = e.target.checked; saveFilter(k); };
+  function saveFilter(k) {
+    if (WIN_ONLY.has(k)) syncFilters();
+    store.set('kifuFilter', F);
+    if (!WIN_ONLY.has(k)) { shownCount = 50; open = null; }
+    renderList();
+  }
   $('kifu-more').onclick = () => { shownCount += 100; renderList(); };
 
   function renderList() {
@@ -286,7 +344,7 @@ export function initKifu(deps) {
     const st = status(p);
     let h = `<div class="kf-row${p.dec ? ' decided' : ''}" data-k="${p.k}"><div class="kf-sum">`
       + `<span class="kf-rank">${rank}</span><span class="kf-main">Move ${p.n} · ${side} · wrong ${p.wrong} of ${p.r} (${pct}%)`
-      + `${p.worst ? ` · up to −${p.worst}` : ''} · last ${p.last ? fmtDay(p.last) : '?'}</span>`
+      + `${p.worst ? ` · up to −${p.worst}${p.b !== undefined ? ` (${fmtScore(p.b - p.worst)})` : ''}` : ''} · last ${p.last ? fmtDay(p.last) : '?'}</span>`
       + (st ? `<span class="kf-st">${st}</span>` : '') + '</div>';
     if (open === p.k) h += detailHtml(p);
     return h + '</div>';
@@ -299,15 +357,32 @@ export function initKifu(deps) {
     const hit = book && book.find(st.board, st.toMove);
     const info = hit && book.decode(hit.index, hit.symmetry);
     const s = hit ? hit.symmetry : 0;
-    // Your moves here, worst first.
+    // Your moves here, most played first (with win %); older imports only have the wrong ones.
     const played = new Map();
-    for (const [loss, , sq] of p.e) {
-      const m = played.get(sq) || { n: 0, loss };
-      m.n++;
-      played.set(sq, m);
+    let you, winLine = '';
+    const pct = (pts, n) => (n ? `${Math.round((100 * pts) / n)}%` : '–');
+    const games = (n) => `${n.toLocaleString()} game${n === 1 ? '' : 's'}`;
+    if (p.m && Object.values(p.m).every((m) => m && m.w)) {
+      const top = p.b;
+      const tot = { best: [0, 0], wrong: [0, 0] };
+      const rows = Object.entries(p.m).map(([sq, { n, v, w }]) => {
+        const [pts, rn] = winFrom(w);
+        const isBest = v !== null && v >= top;
+        const t = tot[isBest ? 'best' : 'wrong'];
+        t[0] += pts; t[1] += rn;
+        played.set(Number(sq), isBest ? 'best' : 'you');
+        const what = v === null ? 'left the book' : isBest ? `best (${fmtScore(v)})` : `−${top - v} (${fmtScore(v)})`;
+        return { n, html: `<li${isBest ? ' class="ok"' : ''}><b>${sqName(fromStored(Number(sq), s))}</b> ${what}: ${n}×, won ${pct(pts, rn)} of ${games(rn)}</li>` };
+      }).sort((a, b) => b.n - a.n);
+      you = `<ul class="kf-moves">${rows.map((r) => r.html).join('')}</ul>`;
+      winLine = `<p>Win % (${winFilterText()}): best move <b>${pct(...tot.best)}</b> (${games(tot.best[1])}) · wrong moves <b>${pct(...tot.wrong)}</b> (${games(tot.wrong[1])}).</p>`;
+    } else {
+      const old = new Map();
+      for (const [loss, , sq] of p.e) { const m = old.get(sq) || { n: 0, loss }; m.n++; old.set(sq, m); played.set(sq, 'you'); }
+      you = [...old.entries()].sort((a, b) => b[1].n - a[1].n)
+        .map(([sq, m]) => `${sqName(fromStored(sq, s))} ${m.loss < 0 ? 'left the book' : `−${m.loss}`} (${m.n}×)`).join(', ')
+        + '. <i>Import the KifuBox backup again to see win % and your correct moves.</i>';
     }
-    const you = [...played.entries()].sort((a, b) => b[1].n - a[1].n)
-      .map(([sq, m]) => `${sqName(fromStored(sq, s))} ${m.loss < 0 ? 'left the book' : `−${m.loss}`} (${m.n}×)`).join(', ');
     let best = '';
     if (info) {
       const top = Math.max(...info.moves.map((m) => m.score));
@@ -315,7 +390,7 @@ export function initKifu(deps) {
     }
     const marks = new Map();
     if (info) for (const m of info.moves) if (m.score === Math.max(...info.moves.map((x) => x.score))) marks.set(m.sq, 'best');
-    for (const sq of played.keys()) { const c = fromStored(sq, s); if (!marks.has(c)) marks.set(c, 'you'); }
+    for (const [sq, kind] of played) { const c = fromStored(sq, s); if (!marks.has(c) && kind === 'you') marks.set(c, 'you'); }
     let board = '<div class="kf-board">';
     for (let i = 0; i < 64; i++) {
       const v = st.board[i];
@@ -325,8 +400,9 @@ export function initKifu(deps) {
     const d = p.dec;
     return `<div class="kf-detail">${board}<div class="kf-why">`
       + `<p>You play <b>${p.c === BLACK ? 'Black' : 'White'}</b>, move ${p.n}. You were here ${p.r} times and went wrong ${p.wrong} times.</p>`
-      + `<p>You played: ${you || '–'}.</p>`
       + (best ? `<p>Best: ${best}.</p>` : '<p>Not found in the open book.</p>')
+      + winLine
+      + (p.m ? `<div>You played:</div>${you}` : `<p>You played: ${you || '–'}</p>`)
       + `<p class="kf-line">${p.l.match(/../g)?.join(' ') || ''}</p>`
       + (d ? `<p class="kf-dec">${status(p)}.</p>` : '')
       + '<div class="kf-btns">'
@@ -335,7 +411,79 @@ export function initKifu(deps) {
       + (d ? '<button data-act="u">Undo decision</button>' : '')
       + '</div></div></div>';
   }
-  const fmtScore = (v) => (v > 0 ? `+${v}` : `${v}`);
+  // Win % filter (only the win % figures): opponent's Othello Quest rank, OQ time control, tournament games.
+  // Opponents: 'rank' (OQ rank and time control, tournament games all / ticked / none),
+  // 'ticked' (only games against opponents you ticked as strong), 'one' (one opponent, F.wOne).
+  const RANK_NAMES = { '-99': 'any', 1: '1d', 3: '3d', 5: '5d', 6: '6d', 7: '7d', 8: '8d' };
+  const strong = () => new Set(store.get('kifuStrong', []) || []);
+  const oppName = (i) => (data && data.opps && data.opps[i] ? data.opps[i].n : '');
+  function winFrom(w) {
+    const ticked = strong();
+    let pts = 0, n = 0;
+    for (const [key, [a, b]] of Object.entries(w)) {
+      const [t, r, oi] = key.split('|');
+      const name = oppName(Number(oi));
+      if (F.wOpp === 'one') { if (name !== F.wOne) continue; }
+      else if (F.wOpp === 'ticked') { if (!ticked.has(name) || (t !== 't' && F.wType !== 'all' && t !== F.wType)) continue; }
+      else if (t === 't') { if (F.wTour === 'none' || (F.wTour === 'ticked' && !ticked.has(name))) continue; }
+      else if ((F.wType !== 'all' && t !== F.wType) || Number(r) < F.wRank) continue;
+      pts += a; n += b;
+    }
+    return [pts, n];
+  }
+  function winFilterText() {
+    if (F.wOpp === 'one') return `draw = ½; only against ${esc(F.wOne || '?')}`;
+    const oq = F.wType === 'all' ? 'all OQ games' : `OQ ${F.wType} min`;
+    if (F.wOpp === 'ticked') return `draw = ½; only against your ${strong().size} ticked opponents, ${oq} and tournament games`;
+    const tour = { all: ', plus tournament games', ticked: ', plus tournament games against ticked opponents', none: '' }[F.wTour] || '';
+    return `draw = ½; ${oq}${F.wRank > -99 ? ` vs ${RANK_NAMES[F.wRank] || F.wRank + 'd'}+` : ''}${tour}`;
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const rankText = (r) => (r === null || r === undefined ? '' : r >= 1 ? `${r}d` : `${1 - r}k`);
+
+  // Opponent list: tick strong opponents, or "Only this" for win % against one opponent.
+  let oppOpen = false;
+  $('kf-opp-btn').onclick = () => { oppOpen = !oppOpen; renderOpps(); };
+  $('kf-opp-search').oninput = () => renderOpps();
+  function renderOpps() {
+    const panel = $('kf-opp-panel');
+    panel.hidden = !oppOpen;
+    const ticked = strong();
+    $('kf-opp-btn').textContent = `Opponents… (${ticked.size} ticked)`;
+    if (!oppOpen) return;
+    const list = data && data.opps ? data.opps : [];
+    if (!list.length) { $('kf-opp-list').innerHTML = '<p class="hp-note">Import the KifuBox backup again to get the list of opponents.</p>'; return; }
+    const q = $('kf-opp-search').value.trim().toLowerCase();
+    const onlyTicked = $('kf-opp-ticked').checked;
+    const rows = list.filter((o) => (!q || o.n.toLowerCase().includes(q)) && (!onlyTicked || ticked.has(o.n)))
+      .sort((a, b) => b.g - a.g);
+    $('kf-opp-list').innerHTML = rows.slice(0, 100).map((o) => `<div class="kf-opp-row${F.wOpp === 'one' && F.wOne === o.n ? ' one' : ''}">`
+      + `<label><input type="checkbox" data-n="${esc(o.n)}"${ticked.has(o.n) ? ' checked' : ''}> ${esc(o.n)}</label>`
+      + `<span class="kf-opp-meta">${o.g.toLocaleString()} game${o.g === 1 ? '' : 's'}${o.r !== null ? ` · OQ ${rankText(o.r)}` : ''}${o.t ? ' · tournament' : ''}</span>`
+      + `<button data-only="${esc(o.n)}">Only this</button></div>`).join('')
+      + (rows.length > 100 ? `<p class="hp-note">${(rows.length - 100).toLocaleString()} more: search to find them.</p>` : '')
+      + (!rows.length ? '<p class="hp-note">No opponents match.</p>' : '');
+  }
+  $('kf-opp-ticked').onchange = () => renderOpps();
+  $('kf-opp-list').addEventListener('change', (e) => {
+    const n = e.target.dataset && e.target.dataset.n;
+    if (n === undefined) return;
+    const s = strong();
+    if (e.target.checked) s.add(n); else s.delete(n);
+    store.set('kifuStrong', [...s]);
+    $('kf-opp-btn').textContent = `Opponents… (${s.size} ticked)`;
+    renderList();
+  });
+  $('kf-opp-list').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-only]');
+    if (!b) return;
+    F.wOpp = 'one';
+    F.wOne = b.dataset.only;
+    syncFilters();
+    saveFilter('wOpp');
+    renderOpps();
+  });
+  const fmtScore = (v) => (v > 0 ? `+${v}` : v < 0 ? `−${-v}` : '0');
 
   $('kifu-list').addEventListener('click', (e) => {
     const row = e.target.closest('.kf-row');

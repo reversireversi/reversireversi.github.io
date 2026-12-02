@@ -623,6 +623,22 @@ button.save-review { padding: 1px 6px; font-size: 10px; line-height: 1.4; border
 body.kifu-view main.app { display: none; }
 .kf-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 14px 0 4px; font-size: 13px; color: var(--muted); }
 .kf-filters label { display: flex; align-items: center; gap: 6px; }
+.kf-winf { margin-top: 4px; }
+.kf-winf > span:first-child { color: var(--text); font-weight: 600; }
+.kf-winf label[hidden], .kf-winf span[hidden] { display: none; }
+.kf-wone { color: #8fc9ff; }
+.kf-winf button { padding: 3px 10px; font-size: 13px; }
+.kf-opp { background: var(--panel); border-radius: 12px; padding: 8px 10px; margin: 6px 0 4px; font-size: 13px; }
+.kf-opp[hidden] { display: none; }
+.kf-opp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 6px; color: var(--muted); }
+.kf-opp-head input[type=search] { flex: 1 1 180px; padding: 5px 8px; font-size: 14px; }
+.kf-opp-head label { display: flex; align-items: center; gap: 6px; }
+#kf-opp-list { max-height: 320px; overflow-y: auto; }
+.kf-opp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+.kf-opp-row label { flex: 1 1 160px; display: flex; align-items: center; gap: 6px; word-break: break-all; }
+.kf-opp-row.one label { color: #8fc9ff; }
+.kf-opp-meta { color: var(--muted); font-size: 12px; }
+.kf-opp-row button { padding: 2px 8px; font-size: 12px; }
 .kf-list { background: var(--panel); border-radius: 12px; padding: 4px 10px; }
 .kf-row { border-bottom: 1px solid rgba(255,255,255,.08); }
 .kf-row:last-child { border-bottom: none; }
@@ -642,6 +658,9 @@ body.kifu-view main.app { display: none; }
 .kf-why { flex: 1 1 240px; font-size: 13px; }
 .kf-why p { margin: 0 0 6px; }
 .kf-line { color: var(--muted); font-size: 11px; word-break: break-word; }
+.kf-moves { margin: 2px 0 8px; padding-left: 18px; }
+.kf-moves li { margin: 1px 0; }
+.kf-moves li.ok { color: #2fbf7a; }
 .kf-dec { color: #8fc9ff; }
 .kf-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .kf-btns button { padding: 4px 10px; font-size: 13px; }
