@@ -246,6 +246,20 @@
         <button id="btn-history" class="wide">Training history</button>
       </div>
 
+      <!-- Your own games from a KifuBox backup, checked against the book (read on this device only) -->
+      <div class="train-only tr-book kifu-box">
+        <div class="section-title">KifuBox games</div>
+        <label class="kifu-names">Your player names
+          <input type="text" id="kifu-names" placeholder="names as in KifuBox, separated by commas" autocomplete="off" autocapitalize="off" spellcheck="false">
+        </label>
+        <div class="backup-actions">
+          <button id="btn-kifu-import" title="Pick a KifuBox backup (.kbz). Your moves are checked against your book while the game is in it; positions where you went wrong become candidates for review.">Import KifuBox backup…</button>
+          <button id="btn-kifu-list">Candidate positions</button>
+          <input type="file" id="kifu-file" hidden>
+        </div>
+        <div class="backup-info" id="kifu-info"></div>
+      </div>
+
       <!-- Backup of the training data (review lists, answer history, settings) to a file -->
       <div class="train-only backup-box">
         <div class="section-title">Backup</div>
@@ -291,6 +305,26 @@
       <dt>Saved, no error</dt><dd>saved for review with the button after a correct answer</dd>
       <dt>Removed</dt><dd>taken out of the review list with the button</dd>
     </dl>
+  </section>
+
+  <!-- Candidate positions from your KifuBox games: a page of its own (Train) -->
+  <section class="history-page kifu-page" id="kifu-page" hidden>
+    <div class="hp-head">
+      <button id="btn-kifu-back">&#x25C0; Back</button>
+      <h2>Candidate positions</h2>
+    </div>
+    <div class="kf-filters">
+      <label>Discs lost <select id="kf-loss"><option value="1">any</option><option value="2">≥ 2</option><option value="4">≥ 4</option><option value="6">≥ 6</option><option value="10">≥ 10</option></select></label>
+      <label>Wrong at least <select id="kf-times"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option><option value="5">5×</option></select></label>
+      <label>Of visits <select id="kf-share"><option value="0">any</option><option value="25">≥ 25%</option><option value="50">≥ 50%</option><option value="75">≥ 75%</option></select></label>
+      <label>Last wrong <select id="kf-since"><option value="0">any time</option><option value="730">last 2 years</option><option value="365">last year</option><option value="90">last 3 months</option></select></label>
+      <label>Moves <select id="kf-moves"><option value="all">all</option><option value="early">1–20</option><option value="mid">21–30</option><option value="late">31+</option></select></label>
+      <label><input type="checkbox" id="kf-left"> Left the book counts</label>
+      <label><input type="checkbox" id="kf-decided"> Show decided</label>
+    </div>
+    <p class="hp-note" id="kifu-note"></p>
+    <div class="kf-list" id="kifu-list"></div>
+    <button id="kifu-more" class="wide" hidden>Show more</button>
   </section>
   <script type="module" src="js/main.js"></script>
 </body>

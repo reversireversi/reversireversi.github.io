@@ -10,6 +10,7 @@ import {
   dailyHistory, FLAG_FIXED, FLAG_REMOVED, storageIssue, reportStorage,
 } from './train.js';
 import { dbGet, dbPut, dbDelete, askPersist } from './device-store.js';
+import { initKifu } from './kifu.js';
 
 // Offline support and "Add to Home Screen" app (see sw.js).
 if ('serviceWorker' in navigator && window.isSecureContext) {
@@ -871,10 +872,14 @@ $('import-file').onchange = async (e) => {
   const impEvals = parse('ot.evalScores');
   const newEvals = Object.keys(impEvals).filter((k) => impEvals[k] && typeof impEvals[k].m === 'string'
     && (!savedEvals[k] || (impEvals[k].lv || 0) > (savedEvals[k].lv || 0)));
+  // KifuBox candidate decisions (Added / Not added / My choice): the positions not decided here are added.
+  const impDec = parse('ot.kifuDecisions');
+  const hereDec = store.get('kifuDecisions', {});
+  const newDec = Object.keys(impDec).filter((k) => !(k in hereDec) && impDec[k] && typeof impDec[k].d === 'string');
   // Other entries (settings, answers by move…) only where this device has none.
-  const others = Object.keys(b.data).filter((k) => k.startsWith('ot.') && k !== 'ot.lastExport' && k !== 'ot.exactScores' && k !== 'ot.evalScores'
+  const others = Object.keys(b.data).filter((k) => k.startsWith('ot.') && k !== 'ot.lastExport' && k !== 'ot.exactScores' && k !== 'ot.evalScores' && k !== 'ot.kifuDecisions'
     && !stores.some(([, sk]) => sk === k) && typeof b.data[k] === 'string' && localStorage.getItem(k) === null);
-  const total = adds.reduce((n, a) => n + a.keys.length, 0) + newSolves.length + newEvals.length;
+  const total = adds.reduce((n, a) => n + a.keys.length, 0) + newSolves.length + newEvals.length + newDec.length;
   if (!total && !others.length) {
     alert('Nothing to add: everything in this backup is already on this device.');
     return;
@@ -883,6 +888,7 @@ $('import-file').onchange = async (e) => {
   const lines = adds.map((a) => `• ${a.keys.length} new ${a.label}${a.kept ? ` (${a.kept} already here, kept as they are)` : ''}`);
   if (newSolves.length) lines.push(`• ${newSolves.length} saved exact solves`);
   if (newEvals.length) lines.push(`• ${newEvals.length} background evaluations (new, or deeper than the ones here)`);
+  if (newDec.length) lines.push(`• ${newDec.length} decisions on KifuBox candidate positions`);
   if (!confirm(`Import the backup from ${when}?\n\n${lines.join('\n')}\n\nNothing on this device is changed or deleted; only new positions are added.`)) return;
   let ok = true;
   for (const a of adds) {
@@ -897,6 +903,10 @@ $('import-file').onchange = async (e) => {
   if (newEvals.length) {
     for (const k of newEvals) savedEvals[k] = impEvals[k];
     try { localStorage.setItem('ot.evalScores', JSON.stringify(savedEvals)); } catch { ok = false; }
+  }
+  if (newDec.length) {
+    for (const k of newDec) hereDec[k] = impDec[k];
+    try { localStorage.setItem('ot.kifuDecisions', JSON.stringify(hereDec)); } catch { ok = false; }
   }
   for (const k of others) { try { localStorage.setItem(k, b.data[k]); } catch { ok = false; } }
   if (!ok) { alert('Could not save everything (storage full or blocked). Nothing already on this device was changed.'); return; }
@@ -2611,6 +2621,15 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'End') goTo(states.length - 1);
   else return;
   e.preventDefault();
+});
+
+// KifuBox games (bottom of Train): candidate positions from your own games (see kifu.js).
+initKifu({
+  $, store,
+  getBook: () => book,
+  inReview: (key) => { const it = srsBook.get(key); return it ? it.box || 0 : null; },
+  addReview: (key, line, color) => { srsBook.add(key, line, color); renderTrainStats(); }, // Box 0, due in 10 min
+  openLine: (key, line) => openWorst(key, line),
 });
 
 render();
