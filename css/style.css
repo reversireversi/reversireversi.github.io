@@ -620,6 +620,7 @@ button.save-review { padding: 1px 6px; font-size: 10px; line-height: 1.4; border
 .kifu-names { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
 .kifu-names input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 6px 8px; font-size: 14px; }
 .kifu-box .bad { color: #ff6f61; }
+.kifu-credit { margin-top: 8px; font-style: italic; }
 body.kifu-view main.app { display: none; }
 .kf-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 14px 0 4px; font-size: 13px; color: var(--muted); }
 .kf-filters label { display: flex; align-items: center; gap: 6px; }
