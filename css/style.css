@@ -674,6 +674,21 @@ body.history-view main.app { display: none; }
 @media (max-width: 600px) {
   .history-page { padding: 16px; }
   .hp-table { font-size: 12px; }
+}
+/* Below the phone's clock and notch (home screen app), and clear of rounded corners. */
+.history-page {
+  padding-top: calc(24px + env(safe-area-inset-top));
+  padding-left: calc(24px + env(safe-area-inset-left));
+  padding-right: calc(24px + env(safe-area-inset-right));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+@media (max-width: 600px) {
+  .history-page {
+    padding-top: calc(20px + env(safe-area-inset-top));
+    padding-left: calc(16px + env(safe-area-inset-left));
+    padding-right: calc(16px + env(safe-area-inset-right));
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
   .hp-table th, .hp-table td { padding: 5px 6px; }
   .hp-legend { grid-template-columns: 1fr; gap: 0; }
   .hp-legend dd { margin-bottom: 6px; }
