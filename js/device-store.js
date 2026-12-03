@@ -32,6 +32,31 @@ export async function dbGet(key) {
   try { return await run('readonly', (s) => s.get(key)); } catch { return undefined; }
 }
 
+// Like dbGet, but tells a missing entry ({ ok: true, value: undefined }) apart from a database
+// that could not be read ({ ok: false }).
+export async function dbRead(key) {
+  try { return { ok: true, value: await run('readonly', (s) => s.get(key)) }; } catch { return { ok: false }; }
+}
+
+// Saves a value that changes often without queueing a write for every change: while a write is
+// running, only the newest value waits for the next one. onFail() is called when a write fails
+// (the value saved before stays as it was). idle() resolves when everything is written.
+export function dbWriter(key, onFail) {
+  let pending, busy = null;
+  const flush = async () => {
+    while (pending !== undefined) {
+      const v = pending;
+      pending = undefined;
+      if (!(await dbPut(key, v))) onFail();
+    }
+    busy = null;
+  };
+  return {
+    write(v) { pending = v; if (!busy) busy = flush(); },
+    idle() { return busy || Promise.resolve(); },
+  };
+}
+
 export async function dbPut(key, value) {
   try { await run('readwrite', (s) => s.put(value, key)); return true; } catch { return false; }
 }

@@ -7,9 +7,9 @@ import { Book, toStored, fromStored } from './book.js';
 import {
   Repetition, PositionStats, INTERVALS, DEFAULT_INTERVALS, setIntervals, validIntervals,
   opponentCandidates, withinMargin, pickRandom,
-  dailyHistory, FLAG_FIXED, FLAG_REMOVED, storageIssue, reportStorage,
+  dailyHistory, FLAG_FIXED, FLAG_REMOVED, storageIssue, reportStorage, loadItems,
 } from './train.js';
-import { dbGet, dbPut, dbDelete, askPersist } from './device-store.js';
+import { dbGet, dbPut, dbDelete, dbRead, dbWriter, askPersist } from './device-store.js';
 import { initKifu } from './kifu.js';
 
 // Offline support and "Add to Home Screen" app (see sw.js).
@@ -18,9 +18,19 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 }
 
 // ---------- Settings (per browser) ----------
+// An entry that exists but cannot be read is never saved over (blockedKeys); a warning is shown.
+const blockedKeys = new Set();
 const store = {
-  get(k, d) { try { const v = localStorage.getItem('ot.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem('ot.' + k, JSON.stringify(v)); } catch { reportStorage('save', 'ot.' + k); } },
+  get(k, d) {
+    let raw;
+    try { raw = localStorage.getItem('ot.' + k); } catch { blockedKeys.add(k); reportStorage('load', 'ot.' + k); return d; }
+    if (raw === null) return d;
+    try { return JSON.parse(raw); } catch { blockedKeys.add(k); reportStorage('load', 'ot.' + k); return d; }
+  },
+  set(k, v) {
+    if (blockedKeys.has(k)) { reportStorage('load', 'ot.' + k); return; }
+    try { localStorage.setItem('ot.' + k, JSON.stringify(v)); } catch { reportStorage('save', 'ot.' + k); }
+  },
 };
 
 // ---------- Game state ----------
@@ -43,6 +53,51 @@ storageIssue.onError = (kind, key) => {
   $('storage-warn').hidden = false;
 };
 $('storage-warn-close').onclick = () => { $('storage-warn').hidden = true; };
+
+// Answer history (Train) lives in the device database (IndexedDB), which has far more room than
+// localStorage. Older versions kept it in localStorage ('ot.posStats'): on the first start it is
+// copied over, read back and compared, and only then removed from localStorage. If anything
+// fails it stays in localStorage and is used from there as before. Loaded here, before anything
+// else runs, so the rest of the app can use it at once.
+const POS_DB_KEY = 'posStats';
+const POS_MOVED = 'ot.posStats.moved'; // set once the copy in the device database was checked
+const posStatsLoaded = await (async () => {
+  const writer = dbWriter(POS_DB_KEY, () => reportStorage('save', 'answer history'));
+  const valid = (v) => v && v.items && typeof v.items === 'object' && !Array.isArray(v.items);
+  let moved = false, hasLs = false;
+  try { moved = !!localStorage.getItem(POS_MOVED); hasLs = localStorage.getItem('ot.posStats') !== null; } catch { /* ignore */ }
+  const db = await dbRead(POS_DB_KEY);
+  if (db.ok && valid(db.value) && (moved || !hasLs)) {
+    if (!moved) { try { localStorage.setItem(POS_MOVED, String(Date.now())); } catch { /* ignore */ } }
+    // Moved already. Anything still in localStorage (e.g. answers saved by an older version of
+    // the app) is added to positions not in the database, then removed there.
+    const ls = loadItems('ot.posStats');
+    if (ls.ok && hasLs) {
+      const items = db.value.items;
+      for (const [k, it] of Object.entries(ls.items)) if (!(k in items)) items[k] = it;
+      if (await dbPut(POS_DB_KEY, { v: 1, items })) { try { localStorage.removeItem('ot.posStats'); } catch { /* ignore */ } }
+    }
+    return { items: db.value.items, ok: true, writer };
+  }
+  if (moved && !hasLs && db.ok && db.value === undefined) return { items: {}, ok: true, writer }; // database emptied (e.g. website data cleared): start again
+  if (moved && !(db.ok && db.value === undefined)) {
+    // Moved, but the database could not be read or holds something unexpected: it must not be
+    // replaced, so nothing is saved until the app is restarted.
+    reportStorage('load', 'answer history');
+    return { items: {}, ok: false, writer };
+  }
+  if (!db.ok) return null; // database not available here: localStorage as before
+  // Not moved yet (the localStorage copy is the one in use): copy, check, then remove the old copy.
+  const ls = loadItems('ot.posStats');
+  if (!ls.ok) return null; // unreadable: left untouched (the localStorage class guards it)
+  const want = JSON.stringify(ls.items);
+  if (!(await dbPut(POS_DB_KEY, { v: 1, items: ls.items }))) return null;
+  const back = await dbRead(POS_DB_KEY);
+  if (!back.ok || !valid(back.value) || JSON.stringify(back.value.items) !== want) { await dbDelete(POS_DB_KEY); return null; }
+  try { localStorage.setItem(POS_MOVED, String(Date.now())); } catch { return null; }
+  try { localStorage.removeItem('ot.posStats'); } catch { /* the copy in the database is used */ }
+  return { items: back.value.items, ok: true, writer };
+})();
 
 const boardEl = $('board');
 const cells = [];
@@ -655,7 +710,7 @@ const isTrain = () => mode === 'train' || mode === 'endgame';
 setIntervals(store.get('reviewTimes', null)); // "Review times" (Train and Endgame); default if none or not valid
 const srsBook = new Repetition();
 const srsEnd = new Repetition('ot.srsEnd');
-const posStats = new PositionStats(); // Train: answers per position (top 10 mistakes)
+const posStats = new PositionStats('ot.posStats', posStatsLoaded); // Train: answers per position (device database; see posStatsLoaded)
 posStats.importMisses(srsBook);
 const srsNow = () => (mode === 'endgame' ? srsEnd : srsBook);
 // Positions not in the book, added from Analyse ("Still add?"): in Train's review list, keyed by
@@ -814,11 +869,16 @@ async function exportBackup() {
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('ot.') && k !== 'ot.lastExport') data[k] = localStorage.getItem(k);
+      if (k && k.startsWith('ot.') && k !== 'ot.lastExport' && k !== POS_MOVED) data[k] = localStorage.getItem(k);
     }
   } catch {
     alert('Could not read the saved training data to export it.');
     return;
+  }
+  // The answer history from the device database, in the same place in the file as before.
+  if (posStats.writer) {
+    if (posStats.loadOk) data['ot.posStats'] = JSON.stringify(posStats.items);
+    else alert('Your answer history could not be read, so it is not in this backup. Everything else is.');
   }
   const now = Date.now(), d = new Date(now);
   const counts = Object.fromEntries(REVIEW_STORES().map(([, k]) => [k, countIn(data[k])]));
@@ -854,7 +914,7 @@ $('import-file').onchange = async (e) => {
     return;
   }
   const stores = REVIEW_STORES();
-  if (stores.some(([s]) => !s.loadOk)) {
+  if (stores.some(([s]) => !s.loadOk) || ['exactScores', 'evalScores', 'kifuDecisions'].some((k) => blockedKeys.has(k))) {
     alert('The training data on this device could not be read, so nothing is imported into it. Close and reopen the app, then try again.');
     return;
   }
@@ -877,7 +937,7 @@ $('import-file').onchange = async (e) => {
   const hereDec = store.get('kifuDecisions', {});
   const newDec = Object.keys(impDec).filter((k) => !(k in hereDec) && impDec[k] && typeof impDec[k].d === 'string');
   // Other entries (settings, answers by move…) only where this device has none.
-  const others = Object.keys(b.data).filter((k) => k.startsWith('ot.') && k !== 'ot.lastExport' && k !== 'ot.exactScores' && k !== 'ot.evalScores' && k !== 'ot.kifuDecisions'
+  const others = Object.keys(b.data).filter((k) => k.startsWith('ot.') && k !== 'ot.lastExport' && k !== POS_MOVED && k !== 'ot.exactScores' && k !== 'ot.evalScores' && k !== 'ot.kifuDecisions'
     && !stores.some(([, sk]) => sk === k) && typeof b.data[k] === 'string' && localStorage.getItem(k) === null);
   const total = adds.reduce((n, a) => n + a.keys.length, 0) + newSolves.length + newEvals.length + newDec.length;
   if (!total && !others.length) {
@@ -909,6 +969,8 @@ $('import-file').onchange = async (e) => {
     try { localStorage.setItem('ot.kifuDecisions', JSON.stringify(hereDec)); } catch { ok = false; }
   }
   for (const k of others) { try { localStorage.setItem(k, b.data[k]); } catch { ok = false; } }
+  await posStats.flushed(); // the answer history is written before the reload
+  if (storageProblems.save.has('answer history')) ok = false;
   if (!ok) { alert('Could not save everything (storage full or blocked). Nothing already on this device was changed.'); return; }
   alert(`Imported: ${adds.map((a) => `${a.keys.length} ${a.label}`).join(', ')}. The app reloads now.`);
   location.reload();

@@ -167,15 +167,32 @@ export class Repetition {
 // c: correct answers, w: correct with an Umigame warning (not included in c), x: wrong answers,
 // mv: moves played there, as squares of the book's stored orientation so that all symmetric
 // lines to the position share them.
+// Kept in the device database (IndexedDB, much larger than localStorage) when `loaded` is given:
+// { items, ok, writer } (see openPosStats in main.js); otherwise in localStorage as before.
 export class PositionStats {
-  constructor(storageKey = 'ot.posStats') {
+  constructor(storageKey = 'ot.posStats', loaded = null) {
     this.storageKey = storageKey;
-    const { items, ok } = loadItems(storageKey);
-    this.items = items;
-    this.loadOk = ok;
+    if (loaded) {
+      this.items = loaded.items;
+      this.loadOk = loaded.ok;
+      this.writer = loaded.writer || null;
+    } else {
+      const { items, ok } = loadItems(storageKey);
+      this.items = items;
+      this.loadOk = ok;
+      this.writer = null;
+    }
   }
 
-  save() { return saveItems(this.storageKey, this.items, this.loadOk); }
+  save() {
+    if (!this.writer) return saveItems(this.storageKey, this.items, this.loadOk);
+    if (!this.loadOk) { reportStorage('load', this.storageKey); return false; } // never save over unread data
+    this.writer.write({ v: 1, items: this.items }); // same shape as read at start (openPosStats)
+    return true;
+  }
+
+  // Resolves when every change is written (device database; at once for localStorage).
+  flushed() { return this.writer ? this.writer.idle() : Promise.resolve(); }
 
   // Once: mistakes counted by the review list before this history existed.
   importMisses(srs) {
