@@ -323,14 +323,15 @@
       <label><input type="checkbox" id="kf-left"> Left the book counts</label>
       <label><input type="checkbox" id="kf-decided"> Show decided</label>
     </div>
-    <div class="kf-filters kf-winf" title="Only for the win % figures of a position; which positions are listed does not change">
-      <span>Win % from:</span>
+    <div class="kf-filters kf-winf">
+      <span id="kf-wtitle">Win % from:</span>
       <label>Opponents <select id="kf-wopp"><option value="rank">by rank</option><option value="ticked">only ticked</option><option value="one">one opponent</option></select></label>
       <label id="kf-wrank-l">Opponent at least <select id="kf-wrank"><option value="-99">any</option><option value="1">1d</option><option value="3">3d</option><option value="5">5d</option><option value="6">6d</option><option value="7">7d</option><option value="8">8d</option></select></label>
       <label id="kf-wtype-l">Games <select id="kf-wtype"><option value="all">all OQ</option><option value="1">OQ 1 min</option><option value="5">OQ 5 min</option></select></label>
       <label id="kf-wtour-l">Tournament games <select id="kf-wtour"><option value="all">all</option><option value="ticked">ticked opponents</option><option value="none">none</option></select></label>
       <span id="kf-wone" class="kf-wone" hidden></span>
       <button id="kf-opp-btn" type="button">Opponents…</button>
+      <label title="On: the list of positions (times wrong, % of visits, last date) counts only games against these opponents too. Off: only the win % figures follow them."><input type="checkbox" id="kf-wlist"> Use for the list too</label>
     </div>
     <!-- Your opponents (tournament names and OQ handles): tick the strong ones, or win % against one -->
     <div class="kf-opp" id="kf-opp-panel" hidden>

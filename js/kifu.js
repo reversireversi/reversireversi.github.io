@@ -96,7 +96,8 @@ const dayOf = (dt) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dt || ''); ret
 // l: moves leading there (newest game), e: your mistakes there (-1 = left the book),
 // b: best book value there, m: every move you played there { storedSq: { n, v, w: { 'kind|rank|opponent': [points, games] } } }
 // (see gameKind; opponent = index in opps). opps: [{ n: name, g: games, r: latest OQ rank or null, t: tournament games }]
-// (b, m and opps only in imports made with this version).
+// rk: visits per index in keys ('kind|rank|opponent'); each mistake in e also carries that index (4th value).
+// (b, m, rk, opps and keys only in imports made with this version).
 export async function scanKbz(file, book, names, onProgress = () => {}) {
   onProgress('Opening the backup…');
   const outer = zipEntries(new Uint8Array(await file.arrayBuffer()));
@@ -114,6 +115,7 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
   const stats = new Map(), seen = new Set();
   const res = { games: files.length, mine: 0, dup: 0, other: 0, newest: '' };
   const opps = [], oppIndex = new Map(); // opponent name -> index in opps
+  const keys = [], keyIndex = new Map(); // 'kind|rank|opponent' -> index in keys (for the list filtered by opponent)
   const BATCH = 250;
   for (let i = 0; i < files.length; i += BATCH) {
     const texts = await Promise.all(files.slice(i, i + BATCH).map(async (e) => {
@@ -125,6 +127,7 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
   }
   res.positions = [...stats.values()].filter((p) => p.e.length);
   res.opps = opps.map(({ n, g, r, t }) => ({ n, g, r, t }));
+  res.keys = keys;
   return res;
 
   function scanGame(t) {
@@ -149,6 +152,8 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
     if (kind.t === 't') op.t = true;
     else if (g.xt >= op.rd) { op.r = kind.r; op.rd = g.xt; } // latest OQ rank
     const wkey = `${kind.t}|${kind.r}|${oi}`;
+    let ki = keyIndex.get(wkey);
+    if (ki === undefined) { ki = keys.length; keyIndex.set(wkey, ki); keys.push(wkey); }
     let st = initialState(), line = '';
     for (let ply = 0; ply < g.moves.length; ply++) {
       const { c, sq } = g.moves[ply];
@@ -160,8 +165,9 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
         const key = book.recordKey(hit.index);
         let p = stats.get(key);
         const best = Math.max(...info.moves.map((m) => m.score));
-        if (!p) { p = { k: key, c: me, n: ply + 1, r: 0, l: line, d: 0, b: best, e: [], m: {} }; stats.set(key, p); }
+        if (!p) { p = { k: key, c: me, n: ply + 1, r: 0, l: line, d: 0, b: best, e: [], m: {}, rk: {} }; stats.set(key, p); }
         p.r++;
+        p.rk[ki] = (p.rk[ki] || 0) + 1; // visits by kind of game and opponent
         if (day >= p.d) { p.d = day; p.l = line; p.c = me; p.n = ply + 1; }
         const mv = info.moves.find((m) => m.sq === sq);
         // Every move you played here: { n: times, v: book value or null, w: { kind: [points (win 1, draw ½), games with a result] } }
@@ -169,8 +175,8 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
         const pm = p.m[ss] || (p.m[ss] = { n: 0, v: mv ? mv.score : null, w: {} });
         pm.n++;
         if (won !== null) { const w = pm.w[wkey] || (pm.w[wkey] = [0, 0]); w[0] += won; w[1]++; }
-        if (mv) { if (best - mv.score > 0) p.e.push([best - mv.score, day, toStored(sq, hit.symmetry)]); }
-        else if (info.nLink > 0) p.e.push([-1, day, toStored(sq, hit.symmetry)]);
+        if (mv) { if (best - mv.score > 0) p.e.push([best - mv.score, day, ss, ki]); }
+        else if (info.nLink > 0) p.e.push([-1, day, ss, ki]);
       }
       const next = playMove(st, sq);
       if (!next) break; // not legal here: stop this game
@@ -195,7 +201,7 @@ export function initKifu(deps) {
   let open = null;      // key of the expanded row
   const decisions = () => store.get('kifuDecisions', {});
   const F = Object.assign({ loss: 1, times: 2, share: 25, since: 0, moves: 'all', left: true, decided: true,
-    wOpp: 'rank', wOne: '', wRank: -99, wType: 'all', wTour: 'all' }, store.get('kifuFilter', {}));
+    wOpp: 'rank', wOne: '', wRank: -99, wType: 'all', wTour: 'all', wList: false }, store.get('kifuFilter', {}));
   if (typeof F.wTour === 'boolean') F.wTour = F.wTour ? 'all' : 'none'; // saved by the first version of this filter
 
   // Names
@@ -257,13 +263,23 @@ export function initKifu(deps) {
     const cutoff = f.since ? dateNum(new Date(Date.now() - f.since * 864e5)) : 0; // since: days back
     const dec = decisions();
     const now = numToDate(today).getTime();
+    // With "Use for the list too": only games that pass the opponent settings count.
+    let ok = null;
+    if (listByOpp()) { const ticked = strong(); ok = data.keys.map((k) => keyOk(k, ticked)); }
     const out = [];
     for (const p of data.positions) {
       if (f.moves === 'early' && p.n > 20) continue;
       if (f.moves === 'mid' && (p.n <= 20 || p.n > 30)) continue;
       if (f.moves === 'late' && p.n <= 30) continue;
+      let visits = p.r;
+      if (ok) {
+        visits = 0;
+        for (const [ki, c] of Object.entries(p.rk || {})) if (ok[ki]) visits += c;
+        if (!visits) continue;
+      }
       let n = 0, last = 0, score = 0, worst = 0;
-      for (const [loss, day] of p.e) {
+      for (const [loss, day, , ki] of p.e) {
+        if (ok && !ok[ki]) continue;
         if (loss < 0 ? !f.left : loss < f.loss) continue;
         n++;
         if (day > last) last = day;
@@ -271,10 +287,10 @@ export function initKifu(deps) {
         const age = day ? Math.max(0, (now - numToDate(day).getTime()) / (365 * 864e5)) : 5;
         score += (loss < 0 ? LEFT_WEIGHT : loss) * Math.pow(0.5, age);
       }
-      if (n < f.times || n * 100 < f.share * p.r || last < cutoff) continue;
+      if (n < f.times || n * 100 < f.share * visits || last < cutoff) continue;
       const d = dec[p.k];
       if (d && !f.decided) continue;
-      out.push({ ...p, wrong: n, last, worst, score, dec: d });
+      out.push({ ...p, r: visits, wrong: n, last, worst, score, dec: d });
     }
     out.sort((a, b) => (!!a.dec - !!b.dec) || (a.dec && b.dec ? b.dec.t - a.dec.t : b.score - a.score));
     return out;
@@ -294,7 +310,7 @@ export function initKifu(deps) {
   const SEL = { 'kf-loss': 'loss', 'kf-times': 'times', 'kf-share': 'share', 'kf-since': 'since', 'kf-moves': 'moves',
     'kf-wopp': 'wOpp', 'kf-wrank': 'wRank', 'kf-wtype': 'wType', 'kf-wtour': 'wTour' };
   const TEXT = new Set(['moves', 'wOpp', 'wType', 'wTour']);
-  const BOX = { 'kf-left': 'left', 'kf-decided': 'decided' };
+  const BOX = { 'kf-left': 'left', 'kf-decided': 'decided', 'kf-wlist': 'wList' };
   const WIN_ONLY = new Set(['wOpp', 'wRank', 'wType', 'wTour']); // change only the win % figures: the list stays as it is
   function syncFilters() {
     if (F.wOpp === 'one' && !F.wOne) F.wOpp = 'rank';
@@ -307,15 +323,17 @@ export function initKifu(deps) {
     $('kf-wone').hidden = F.wOpp !== 'one';
     $('kf-wone').textContent = F.wOpp === 'one' ? `Only against ${F.wOne}` : '';
     $('kf-wopp').querySelector('option[value="one"]').disabled = !F.wOne;
+    $('kf-wtitle').textContent = F.wList ? 'Win % and list from:' : 'Win % from:';
   }
   for (const [id, k] of Object.entries(SEL)) {
     $(id).onchange = (e) => { F[k] = TEXT.has(k) ? e.target.value : Number(e.target.value); saveFilter(k); };
   }
   for (const [id, k] of Object.entries(BOX)) $(id).onchange = (e) => { F[k] = e.target.checked; saveFilter(k); };
   function saveFilter(k) {
-    if (WIN_ONLY.has(k)) syncFilters();
+    if (WIN_ONLY.has(k) || k === 'wList') syncFilters();
     store.set('kifuFilter', F);
-    if (!WIN_ONLY.has(k)) { shownCount = 50; open = null; }
+    // Opponent settings change only win % (an open position stays open), unless the list follows them.
+    if (!WIN_ONLY.has(k) || F.wList) { shownCount = 50; open = null; }
     renderList();
   }
   $('kifu-more').onclick = () => { shownCount += 100; renderList(); };
@@ -323,9 +341,12 @@ export function initKifu(deps) {
   function renderList() {
     const list = candidates(F);
     const undecided = list.filter((p) => !p.dec).length;
+    const oppNote = !F.wList ? '' : listByOpp()
+      ? ` Counting only these games: ${oppText(false)}.`
+      : ' Import the KifuBox backup again to filter the list by opponent.';
     $('kifu-note').textContent = data
       ? `${undecided.toLocaleString()} positions to decide${list.length > undecided ? `, ${(list.length - undecided).toLocaleString()} decided (at the bottom)` : ''}. `
-        + `From ${data.mine.toLocaleString()} of your games (import ${fmtDate(data.at)}). Sorted by mistakes × discs lost, recent games counting more. Tap a position to see it.`
+        + `From ${data.mine.toLocaleString()} of your games (import ${fmtDate(data.at)}).${oppNote} Sorted by mistakes × discs lost, recent games counting more. Tap a position to see it.`
       : 'No KifuBox backup imported yet: use Import KifuBox backup at the bottom of Train.';
     const shown = list.slice(0, shownCount);
     $('kifu-list').innerHTML = shown.map((p, i) => rowHtml(p, i + 1)).join('') || (data ? '<p class="hp-note">No positions with these filters.</p>' : '');
@@ -417,27 +438,35 @@ export function initKifu(deps) {
   const RANK_NAMES = { '-99': 'any', 1: '1d', 3: '3d', 5: '5d', 6: '6d', 7: '7d', 8: '8d' };
   const strong = () => new Set(store.get('kifuStrong', []) || []);
   const oppName = (i) => (data && data.opps && data.opps[i] ? data.opps[i].n : '');
+  // Does a game ('kind|rank|opponent', see gameKind) pass the opponent settings?
+  function keyOk(key, ticked) {
+    const [t, r, oi] = key.split('|');
+    const name = oppName(Number(oi));
+    if (F.wOpp === 'one') return name === F.wOne;
+    if (F.wOpp === 'ticked') return ticked.has(name) && (t === 't' || F.wType === 'all' || t === F.wType);
+    if (t === 't') return F.wTour === 'all' || (F.wTour === 'ticked' && ticked.has(name));
+    return (F.wType === 'all' || t === F.wType) && Number(r) >= F.wRank;
+  }
   function winFrom(w) {
     const ticked = strong();
     let pts = 0, n = 0;
     for (const [key, [a, b]] of Object.entries(w)) {
-      const [t, r, oi] = key.split('|');
-      const name = oppName(Number(oi));
-      if (F.wOpp === 'one') { if (name !== F.wOne) continue; }
-      else if (F.wOpp === 'ticked') { if (!ticked.has(name) || (t !== 't' && F.wType !== 'all' && t !== F.wType)) continue; }
-      else if (t === 't') { if (F.wTour === 'none' || (F.wTour === 'ticked' && !ticked.has(name))) continue; }
-      else if ((F.wType !== 'all' && t !== F.wType) || Number(r) < F.wRank) continue;
+      if (!keyOk(key, ticked)) continue;
       pts += a; n += b;
     }
     return [pts, n];
   }
-  function winFilterText() {
-    if (F.wOpp === 'one') return `draw = ½; only against ${esc(F.wOne || '?')}`;
+  // The list follows the opponent settings ("Use for the list too"), with an import that has them.
+  const listByOpp = () => F.wList && !!(data && data.keys);
+  // The opponent settings in words (html: escaped for innerHTML).
+  function oppText(html = true) {
+    if (F.wOpp === 'one') return `only against ${html ? esc(F.wOne || '?') : F.wOne || '?'}`;
     const oq = F.wType === 'all' ? 'all OQ games' : `OQ ${F.wType} min`;
-    if (F.wOpp === 'ticked') return `draw = ½; only against your ${strong().size} ticked opponents, ${oq} and tournament games`;
+    if (F.wOpp === 'ticked') return `only against your ${strong().size} ticked opponents, ${oq} and tournament games`;
     const tour = { all: ', plus tournament games', ticked: ', plus tournament games against ticked opponents', none: '' }[F.wTour] || '';
-    return `draw = ½; ${oq}${F.wRank > -99 ? ` vs ${RANK_NAMES[F.wRank] || F.wRank + 'd'}+` : ''}${tour}`;
+    return `${oq}${F.wRank > -99 ? ` vs ${RANK_NAMES[F.wRank] || F.wRank + 'd'}+` : ''}${tour}`;
   }
+  const winFilterText = () => `draw = ½; ${oppText()}`;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const rankText = (r) => (r === null || r === undefined ? '' : r >= 1 ? `${r}d` : `${1 - r}k`);
 
