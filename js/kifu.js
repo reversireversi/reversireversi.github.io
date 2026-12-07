@@ -67,14 +67,14 @@ function parseSgf(t) {
   return g;
 }
 const sqOf = (s) => (s.charCodeAt(0) - 97) + 8 * (s.charCodeAt(1) - 49);
-// Othello Quest rank as a number: 1d = 1, 8d = 8, 1k = 0, 2k = -1 … (null: no rank).
+// OQ rank as a number: 1d = 1, 8d = 8, 1k = 0, 2k = -1 … (null: no rank).
 function rankNum(r) {
   const m = /^(\d+)\s*([dk])/i.exec(r || '');
   if (!m) return null;
   return m[2].toLowerCase() === 'd' ? Number(m[1]) : 1 - Number(m[1]);
 }
 // Kind of game for the win % filter, with the opponent's rank:
-// '1' / '5' Othello Quest 1 / 5 min, 'q' other Othello Quest, 't' no rank (tournaments and others).
+// '1' / '5' OQ 1 / 5 min, 'q' other OQ, 't' no rank (tournaments and others).
 function gameKind(g, me) {
   const r = rankNum(me === BLACK ? g.wr : g.br);
   if (r === null) return { t: 't', r: '' };
@@ -432,7 +432,7 @@ export function initKifu(deps) {
       + (d ? '<button data-act="u">Undo decision</button>' : '')
       + '</div></div></div>';
   }
-  // Win % filter (only the win % figures): opponent's Othello Quest rank, OQ time control, tournament games.
+  // Win % filter (only the win % figures): opponent's OQ rank, OQ time control, tournament games.
   // Opponents: 'rank' (OQ rank and time control, tournament games all / ticked / none),
   // 'ticked' (only games against opponents you ticked as strong), 'one' (one opponent, F.wOne).
   const RANK_NAMES = { '-99': 'any', 1: '1d', 3: '3d', 5: '5d', 6: '6d', 7: '7d', 8: '8d' };
