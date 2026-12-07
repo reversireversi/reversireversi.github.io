@@ -64,7 +64,7 @@
     </section>
 
     <aside class="panel">
-      <h1>Reversi Trainer</h1>
+      <div class="panel-head"><h1>Reversi Trainer</h1><button id="btn-home" class="small" title="Start screen: Training or Prediction">Home</button></div>
 
       <div class="tabs" role="tablist">
         <button id="tab-analyse" class="tab active" role="tab">Analyse</button>
@@ -171,6 +171,7 @@
           <button id="btn-train-next" hidden>Next line</button>
           <button id="btn-train-copy" hidden title="Copies the moves of this line and the colour you trained">Copy transcript with colour</button>
         </div>
+        <div class="vs-strip tr-book" id="vs-strip" hidden>Opponent: <b id="vs-name"></b> (moves from Thor games; new lines only, no reviews) <button id="btn-vs-stop" class="small">Stop</button></div>
         <div class="train-explore" id="train-explore"></div>
         <div class="train-stats" id="train-stats"></div>
         <div class="train-stats" id="bg-solve" hidden></div>
@@ -344,6 +345,33 @@
     <p class="hp-note" id="kifu-note"></p>
     <div class="kf-list" id="kifu-list"></div>
     <button id="kifu-more" class="wide" hidden>Show more</button>
+  </section>
+  <!-- Start screen -->
+  <section class="home-page" id="home-page" hidden>
+    <h1>Reversi Trainer</h1>
+    <button id="btn-home-train" class="home-btn"><b>Training</b><span>Analyse, Train and Endgame with your book</span></button>
+    <button id="btn-home-predict" class="home-btn"><b>Prediction</b><span>Players: train against a strong player's real choices (Thor games)</span></button>
+  </section>
+
+  <!-- Prediction: Players from the Thor database (read on this device only) -->
+  <section class="history-page predict-page" id="predict-page" hidden>
+    <div class="hp-head">
+      <button id="btn-predict-back">&#x25C0; Home</button>
+      <h2>Prediction · Players</h2>
+    </div>
+    <div class="backup-actions th-pick">
+      <button id="btn-thor-pick" title="Pick WTHOR.JOU, WTHOR.TRN and the WTH_YYYY.wtb files (and a ratings…txt file if you have one). Kept on this device; pick a newer year file again to update.">Pick Thor files…</button>
+      <input type="file" id="thor-files" multiple hidden>
+    </div>
+    <p class="hp-note" id="thor-info"></p>
+    <div class="kf-filters">
+      <input type="search" id="thor-search" placeholder="Search a player" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label>At least <select id="thor-min"><option value="1">1</option><option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option><option value="500">500</option></select> games</label>
+      <label title="Only players on the rating list (if one was picked)"><input type="checkbox" id="thor-rated"> Rated players only</label>
+      <span id="thor-count"></span>
+    </div>
+    <div class="kf-list" id="thor-list"></div>
+    <p class="hp-note">The Thor database (WTHOR) is published by the FFO (the French federation). Thank you!</p>
   </section>
   <script type="module" src="js/main.js"></script>
 </body>

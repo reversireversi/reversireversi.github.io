@@ -667,6 +667,36 @@ body.kifu-view main.app { display: none; }
 .kf-btns button { padding: 4px 10px; font-size: 13px; }
 #kifu-more { margin-top: 10px; width: 100%; }
 
+/* Start screen (Training / Prediction) and Home button */
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+@media (max-width: 600px) { .panel-head { justify-content: flex-end; margin-bottom: 8px; } }
+body.home-view main.app, body.predict-view main.app { display: none; }
+.home-page { max-width: 520px; margin: 0 auto; padding: calc(48px + env(safe-area-inset-top)) 20px 24px; display: flex; flex-direction: column; gap: 16px; }
+.home-page[hidden] { display: none; }
+.home-page h1 { display: block; text-align: center; margin: 0 0 12px; }
+.home-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 20px 22px; text-align: left; border-radius: 14px; }
+.home-btn b { font-size: 20px; }
+.home-btn span { font-size: 13px; color: var(--muted); font-weight: 400; }
+
+/* Prediction: Players */
+.th-pick { margin-top: 14px; }
+.predict-page .bad { color: #ff6f61; }
+#thor-search { flex: 1 1 200px; padding: 6px 8px; font-size: 14px; }
+.th-row { border-bottom: 1px solid rgba(255,255,255,.08); }
+.th-row:last-child { border-bottom: none; }
+.th-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 9px 0; cursor: pointer; font-size: 14px; }
+.th-r { color: var(--muted); min-width: 38px; font-variant-numeric: tabular-nums; }
+.th-name { flex: 1 1 180px; }
+.th-meta { color: var(--muted); font-size: 12px; }
+.th-row.open .th-name { color: #8fc9ff; }
+.th-detail { font-size: 13px; padding: 0 0 12px; }
+.th-detail p { margin: 0 0 8px; color: var(--muted); }
+.th-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.th-more { color: var(--muted); font-size: 12px; padding: 8px 0; }
+.vs-strip { font-size: 12px; color: var(--muted); margin: -4px 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vs-strip[hidden] { display: none; }
+.vs-strip b { color: #8fc9ff; }
+
 /* Training history: a page of its own instead of the board and panel */
 .history-open { margin-top: 18px; }
 .history-open button { width: 100%; }

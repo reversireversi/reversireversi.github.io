@@ -18,6 +18,7 @@ const APP_FILES = [
   'js/train.js',
   'js/device-store.js',
   'js/kifu.js',
+  'js/thor.js',
   'js/umigame-worker.js',
   'js/endgame-worker.js',
   'engine/edax-worker.js',

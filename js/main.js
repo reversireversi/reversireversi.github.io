@@ -11,6 +11,7 @@ import {
 } from './train.js';
 import { dbGet, dbPut, dbDelete, dbRead, dbWriter, askPersist } from './device-store.js';
 import { initKifu } from './kifu.js';
+import { initThor, thorMove } from './thor.js';
 
 // Offline support and "Add to Home Screen" app (see sw.js).
 if ('serviceWorker' in navigator && window.isSecureContext) {
@@ -748,6 +749,8 @@ const T = {
   reviewPly: 0,           // move number of the reviewed position (cursor there)
   cap: store.get('trainCap', 3),          // seconds for Edax checks and play-on scores; 0 = none
   oob: false,             // this line was continued past the book
+  vs: null,               // Train vs a player (Prediction): { ids, name, color }; null = the usual trainer
+  vsBook: false,          // this line has left the player's Thor games (book moves from there)
   oobMode: store.get('oobMode', 'ask'),   // when a Train line leaves the book: ask | save | stop
   evalMin: store.get('evalMin', 20),      // background evaluation time per position (minutes)
   tol: store.get('notExactTol', 2),       // not-exact Edax scores: within this many discs counts as correct
@@ -1787,11 +1790,12 @@ function startLine() {
   T.retrying = false;
   T.oob = false;
   T.intro = '';
+  T.vsBook = false;
   ensureEngine();
   renderTrainStats(); // "Reviews due" counted now, as the review picked below
   if (mode === 'endgame') { startEndgame(); return; }
 
-  let rev = nextReview(srsBook, prefColors());
+  let rev = T.vs ? null : nextReview(srsBook, prefColors()); // vs a player: new lines only
   let skipped = 0; // due reviews passed over for a new line
   if (rev && !T.reviewsOnly && T.newPct > 0 && Math.random() * 100 < T.newPct) {
     skipped = srsBook.due(prefColors()).length;
@@ -1816,13 +1820,15 @@ function startLine() {
     }
   }
   T.review = null;
-  if (T.reviewsOnly) { noReviews(srsBook, prefColors()); return; }
-  T.lineColor = T.colorPref === 3 ? (Math.random() < 0.5 ? BLACK : WHITE) : T.colorPref;
+  if (T.reviewsOnly && !T.vs) { noReviews(srsBook, prefColors()); return; }
+  T.lineColor = T.vs ? T.vs.color : T.colorPref === 3 ? (Math.random() < 0.5 ? BLACK : WHITE) : T.colorPref;
   states = [initialState()];
   cursor = 0;
   render();
   const waiting = skipped ? ` (${skipped} review${skipped === 1 ? '' : 's'} due)` : '';
-  if (cur().toMove === T.lineColor) userTurn(`New line${waiting}: you play <b>${colorName(T.lineColor)}</b>.`);
+  const vsText = T.vs ? ` vs <b>${T.vs.name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</b> (Thor games)` : '';
+  if (cur().toMove === T.lineColor) userTurn(`New line${vsText}${waiting}: you play <b>${colorName(T.lineColor)}</b>.`);
+  else if (T.vs) { T.intro = `New line${vsText}: you play <b>${colorName(T.lineColor)}</b>.`; trainerTurn(); }
   else trainerTurn();
 }
 
@@ -2026,6 +2032,24 @@ function trainerTurn() {
   // the trainer to move: after your answer to its reply).
   const reviewed = T.review && states[T.reviewPly] && states[T.reviewPly].toMove !== T.lineColor ? T.reviewPly + 1 : T.reviewPly;
   if (T.reviewsOnly && T.review && cursor > reviewed) { endLine('Review done.'); return; }
+  if (T.vs && mode === 'train' && !exactLine()) { // vs a player: the move from their Thor games, while there are any
+    const pick = thorMove(T.vs, states.slice(1, cursor + 1).map((s) => s.move));
+    if (pick && legalMoves(st.board, st.toMove).includes(pick.sq)) {
+      T.phase = 'trainer';
+      const id = T.lineId, before = T.intro;
+      T.timer = setTimeout(() => {
+        if (T.lineId !== id) return;
+        pushMove(pick.sq);
+        T.intro = (before ? before + '<br>' : '') + pick.note;
+        T.timer = setTimeout(() => (cur().toMove === T.lineColor ? userTurn() : trainerTurn()), 450);
+      }, 350);
+      return;
+    }
+    if (!T.vsBook) { // once per line
+      T.vsBook = true;
+      T.intro = (T.intro ? T.intro + '<br>' : '') + 'No Thor games reach this position: book moves from here on.';
+    }
+  }
   if (exactLine()) { endTrainerTurn(st); return; }
   const info = probe(st);
   if (!info) { endLine(OUT_OF_BOOK); return; }
@@ -2694,7 +2718,36 @@ initKifu({
   openLine: (key, line) => openWorst(key, line),
 });
 
+// ---------- Start screen: Training (the app above) or Prediction (Players, from Thor games) ----------
+const thor = initThor({
+  $, store,
+  startVs: async (vs) => { // Train vs a player, from the Players list
+    await thor.load();
+    T.vs = vs;
+    thor.showPage(false);
+    showHome(false);
+    setMode('train');
+    renderVs();
+    startLine();
+  },
+});
+function showHome(on) {
+  document.body.classList.toggle('home-view', on);
+  $('home-page').hidden = !on;
+  window.scrollTo(0, 0);
+}
+function renderVs() {
+  $('vs-strip').hidden = !T.vs;
+  if (T.vs) $('vs-name').textContent = T.vs.name;
+}
+$('btn-home-train').onclick = () => showHome(false);
+$('btn-home-predict').onclick = () => { showHome(false); thor.showPage(true); };
+$('btn-predict-back').onclick = () => { thor.showPage(false); showHome(true); };
+$('btn-home').onclick = () => showHome(true);
+$('btn-vs-stop').onclick = () => { clearTimeout(T.timer); T.lineId++; T.phase = 'idle'; T.vs = null; renderVs(); setFeedback('Back to the usual trainer: press <b>Next line</b> or <b>Start</b>.'); showButtons('btn-train-start'); };
+
 render();
 setMode('train'); // the app opens on Train
+showHome(true);   // behind the start screen
 renderBackupInfo();
 renderStorageInfo(); // also asks for protected storage on every start
