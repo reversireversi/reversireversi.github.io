@@ -116,6 +116,15 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
   const res = { games: files.length, mine: 0, dup: 0, other: 0, newest: '' };
   const opps = [], oppIndex = new Map(); // opponent name -> index in opps
   const keys = [], keyIndex = new Map(); // 'kind|rank|opponent' -> index in keys (for the list filtered by opponent)
+  // Every OQ game in the backup (yours and others' you imported), for Prediction (see thor.js):
+  // { b, w: names, br, wr: ranks ('7d', '' if none), d: day (YYYYMMDD), k: '1' | '5' | 'q' time control,
+  //   m: moves, one character per move (square + 48) }. OQ games are the ones with a rank.
+  const oq = [];
+  function keepOq(g) {
+    if (!g.standard || !g.moves.length || (rankNum(g.br) === null && rankNum(g.wr) === null)) return;
+    oq.push({ b: g.pb, w: g.pw, br: g.br || '', wr: g.wr || '', d: dayOf(g.dt), k: /1\s*min/i.test(g.ev) ? '1' : /5\s*min/i.test(g.ev) ? '5' : 'q',
+      m: String.fromCharCode(...g.moves.map((x) => x.sq + 48)) });
+  }
   const BATCH = 250;
   for (let i = 0; i < files.length; i += BATCH) {
     const texts = await Promise.all(files.slice(i, i + BATCH).map(async (e) => {
@@ -128,16 +137,18 @@ export async function scanKbz(file, book, names, onProgress = () => {}) {
   res.positions = [...stats.values()].filter((p) => p.e.length);
   res.opps = opps.map(({ n, g, r, t }) => ({ n, g, r, t }));
   res.keys = keys;
+  res.oq = oq;
   return res;
 
   function scanGame(t) {
     if (!t) return;
     const g = parseSgf(t);
     const me = nameSet.has(g.pb) ? BLACK : nameSet.has(g.pw) ? WHITE : 0;
-    if (!me) return;
     const sig = `${g.xt}|${g.pb}|${g.pw}|${g.moves.map((m) => m.sq).join(',')}`;
-    if (seen.has(sig)) { res.dup++; return; }
+    if (seen.has(sig)) { if (me) res.dup++; return; }
     seen.add(sig);
+    keepOq(g);
+    if (!me) return;
     if (!g.standard) { res.other++; return; }
     res.mine++;
     if (g.xt > res.newest) res.newest = g.xt;
@@ -235,8 +246,11 @@ export function initKifu(deps) {
       res.file = f.name;
       res.newGames = prev ? Math.max(0, res.mine - prev.mine) : res.mine;
       res.book = book.date;
+      const oqGames = res.oq;
+      delete res.oq; // kept apart (Prediction reads them)
       if (!(await dbPut('kifu', res))) throw new Error('could not save the result on this device (storage full or blocked)');
       data = res;
+      if (oqGames.length && (await dbPut('oqgames', { at: res.at, file: f.name, games: oqGames })) && deps.onOqGames) deps.onOqGames();
       renderInfo(`Read in ${Math.round((Date.now() - t0) / 1000)} s.`);
     } catch (err) {
       info(`Could not read this file as a KifuBox backup: ${err.message || err}`, true);

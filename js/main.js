@@ -1826,7 +1826,7 @@ function startLine() {
   cursor = 0;
   render();
   const waiting = skipped ? ` (${skipped} review${skipped === 1 ? '' : 's'} due)` : '';
-  const vsText = T.vs ? ` vs <b>${T.vs.name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</b> (Thor games)` : '';
+  const vsText = T.vs ? ` vs <b>${T.vs.name.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</b> (real games)` : '';
   if (cur().toMove === T.lineColor) userTurn(`New line${vsText}${waiting}: you play <b>${colorName(T.lineColor)}</b>.`);
   else if (T.vs) { T.intro = `New line${vsText}: you play <b>${colorName(T.lineColor)}</b>.`; trainerTurn(); }
   else trainerTurn();
@@ -2047,7 +2047,7 @@ function trainerTurn() {
     }
     if (!T.vsBook) { // once per line
       T.vsBook = true;
-      T.intro = (T.intro ? T.intro + '<br>' : '') + 'No Thor games reach this position: book moves from here on.';
+      T.intro = (T.intro ? T.intro + '<br>' : '') + 'No games reach this position: book moves from here on.';
     }
   }
   if (exactLine()) { endTrainerTurn(st); return; }
@@ -2716,6 +2716,7 @@ initKifu({
   inReview: (key) => { const it = srsBook.get(key); return it ? it.box || 0 : null; },
   addReview: (key, line, color) => { srsBook.add(key, line, color); renderTrainStats(); }, // Box 0, due in 10 min
   openLine: (key, line) => openWorst(key, line),
+  onOqGames: () => thor.reload(), // OQ games for Prediction came with the import
 });
 
 // ---------- Start screen: Training (the app above) or Prediction (Players, from Thor games) ----------
