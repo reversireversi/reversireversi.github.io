@@ -21,6 +21,7 @@ const APP_FILES = [
   'js/thor.js',
   'js/ftd.js',
   'js/pairing.js',
+  'js/matching.js',
   'js/tourney.js',
   'js/umigame-worker.js',
   'js/endgame-worker.js',

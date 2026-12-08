@@ -158,7 +158,7 @@ export function initTourney(deps) {
       const make = (st) => { const ps = playersBefore(st, round); return inRound ? ps.filter((p) => inRound.has(p.id)) : ps; };
       const sure = !fixed.size && !missing; // every result before the round known
       const players = sure ? make(ev.standings) : (rand) => make(withResults(ev.standings, prev, fixed, rand));
-      const pr = predict(players, { samples: SAMPLES, seed: ev.id * 1000 + round, sameCountry: !!ev.info.same_country });
+      const pr = predict(players, { samples: SAMPLES, seed: ev.id * 1000 + round, round, budgetMs: 3000, minSamples: 200 }); // PAPP draws, at most ~3 s
       const meta = sure ? players : make(withResults(ev.standings, prev, fixed, rng(1))); // names, colours so far
       res = { players: meta, byId: new Map(meta.map((p) => [p.id, p])), pr, actual, prev, sure, changed: fixed.size > 0 };
       render();
@@ -266,7 +266,7 @@ export function initTourney(deps) {
     const hit = actual.length ? pairs.filter(([b, w]) => actualSet.has(pairKey(b, w))).length : 0;
     const notes = [];
     if (alt) notes.push(`${diff} pair${diff === 1 ? '' : 's'} not in the most likely one (marked)`);
-    if (count > 1) notes.push(`drawn ${count} times of ${pr.n}`);
+    notes.push(count > 1 ? `drawn ${count} times of ${pr.n}` : `${pr.n} draws`);
     if (actual.length) notes.push(`${hit} of ${actual.length} pairs real`);
     el.innerHTML = `<div class="tn-ph"><button class="small" data-alt="-1"${alt ? '' : ' disabled'} title="More likely pairing">◀</button>`
       + `<h3 class="tn-h">${ordinal(alt + 1)} pairing · round ${round} <span class="tn-pts">${alt + 1}/${list.length}</span></h3>`

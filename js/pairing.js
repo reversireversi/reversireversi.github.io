@@ -1,14 +1,15 @@
+import { minCostPerfectMatching } from './matching.js';
+
 // Prediction · In tournament: guess the next round's pairings of a Swiss tournament.
 //
-// WOC rules II.7.2 (the World Federation's championship rules, WOF website) give priorities, not one exact
-// procedure: no rematch; same number of points (else the smallest difference); Black and White
-// the same number of times; who floated up should float down and the other way round; alternate
-// colours; not two players of the same country. Flipthedisc pairs on its server; on its finished
-// events (both its "Swiss System" and "Dutch System") the players inside a score group meet
-// about at random, so this draws many pairings that follow the rules and counts how often each
-// pair comes up. Colours follow the data: fewer Blacks so far gets Black, then the one who had
-// White last round, otherwise either. A bye (odd number of players) goes to a player with the
-// fewest points who has not had one, and counts as a win (1 point).
+// Flipthedisc pairs much like PAPP (see pappTable): on 360 of its finished events, 65% of the
+// rounds are exactly the cheapest PAPP pairing, 96% within one half-point float of it. Inside a
+// score group the players meet about at random, as PAPP shuffles them before every round. So
+// predict() draws the cheapest pairing many times with random tie-breaks and counts how often
+// each pair comes up (back-test: the real opponent got 30% on average, against 25% with the
+// older greedy draws, samplePairing without papp). The WOC rules II.7.2 give the same priorities:
+// no rematch, same points, colour balance, floats, alternate colours, not the same country.
+// A bye (odd number of players) counts as a win (1 point) on Flipthedisc.
 //
 // Pure functions, no page code: used by tourney.js and by the back-test.
 
@@ -33,9 +34,13 @@ export function playersBefore(standings, round) {
     const games = byId.get(p.player_id).games;
     let score = 0, discs = 0, nb = 0, nw = 0, last = null, bye = false, up = 0, down = 0, lastFloat = 0;
     const opps = new Set();
+    const hist = new Map(); // round -> { opp (-1 bye), col (1 Black, 2 White, 0 bye), res (2 win, 1 draw, 0 loss), float }
     for (const g of games) {
-      if (g.opponentId === -1) { score += 1; bye = true; continue; }
+      if (g.opponentId === -1) { // PAPP: a bye counts as floating down, and not as a win in its float rule
+        score += 1; bye = true; hist.set(g.round, { opp: -1, col: 0, res: 0, float: 1 }); continue;
+      }
       if (g.result == null) continue; // not finished
+      hist.set(g.round, { opp: g.opponentId, col: g.color === 'black' ? 1 : 2, res: g.result, float: Math.sign(scoreAt(p.player_id, g.round) - scoreAt(g.opponentId, g.round)) });
       score += g.result / 2; discs += g.discs || 0;
       opps.add(g.opponentId);
       if (g.color === 'black') nb++; else nw++;
@@ -48,9 +53,93 @@ export function playersBefore(standings, round) {
       name: [p.name, p.surname].filter(Boolean).join(' ').trim(),
       surname: p.surname || '', given: p.name || '',
       cc: p.country_code || '', rating: p.rating || 0,
-      score, discs, nb, nw, last, bye, opps, up, down, lastFloat,
+      score, discs, nb, nw, last, bye, opps, up, down, lastFloat, hist,
     };
   });
+}
+
+// ---------- PAPP penalties ----------
+// PAPP (Thierry Bousch; the FFO's pairing program, used at the WOC) pairs a round by giving
+// every possible game a penalty and taking the pairing with the smallest total. Values from its
+// papp.cfg (v1.37), rules from its penalties.c; written here from that description:
+//   rematch: same colours as before impossible, opposite colours 5 000 000, +1 if last round;
+//   colours: Black-White gap after the game 1..5+ -> 20, 105, 225, 530, 1075; +15 same colour
+//     as last round;
+//   float of d half points: PAPP_FLOAT[d], +25 floating the same way as last round, -10 floating
+//     back after floating up and losing / floating down and winning; "elitism": + E * (sum of
+//     the two scores) * d / 2 (half points; E = 100 rounds 1-3, 200 4-5, 300 6-9, 400 later);
+//   same country: 2. Bye: a player with one half point less than the lowest score; never twice.
+// cost(i, j) of players i, j (index in `players`, players.length = bye) is the cheaper colour
+// order; black(i, j) says if i has Black then (null: the same, see pappColours).
+const PAPP_COLOUR = [0, 20, 105, 225, 530, 1075];
+const PAPP_FLOAT = [0, 20000, 40588, 62785, 87119, 114041, 143998, 177453, 214908, 256910, 304062, 357037,
+  416582, 483534, 558828, 643514, 738767, 845906, 966413, 1101949, 1254381, 1425805, 1618578, 1835345, 2079081];
+const PAPP_INF = Infinity;
+const elitism = (round) => (round <= 3 ? 100 : round <= 5 ? 200 : round <= 9 ? 300 : 400);
+
+export function pappTable(players, round, { country = true, elite = true, floatHist = true, colourRepeat = 15, colours = PAPP_COLOUR } = {}) {
+  const n = players.length;
+  const N = n % 2 ? n + 1 : n; // with the bye as player n
+  const bye = n % 2 ? n : -1;
+  const last = round - 1;
+  const hs = players.map((p) => Math.round(p.score * 2)); // half points
+  const minScore = Math.min(...hs);
+  const sc = (i) => (i === bye ? minScore - 1 : hs[i]);
+  const cd = players.map((p) => p.nb - p.nw);
+  const lastCol = players.map((p) => p.hist.get(last)?.col || 0);
+  const lastFloat = players.map((p) => p.hist.get(last)?.float || 0); // > 0: floated down
+  const lastRes = players.map((p) => p.hist.get(last)?.res ?? 0);
+  const idx = new Map(players.map((p, i) => [p.id, i]));
+  // m[i][j]: i has Black against j
+  const m = Array.from({ length: N }, () => new Float64Array(N));
+  for (let i = 0; i < n; i++) {
+    for (const [r, h] of players[i].hist) {
+      if (h.opp === -1) {
+        if (bye >= 0) { m[i][bye] = m[bye][i] = PAPP_INF; }
+        continue;
+      }
+      const j = idx.get(h.opp);
+      if (j === undefined || h.col !== 1) continue; // each game once, from Black's side
+      m[i][j] += PAPP_INF; m[j][i] += 5000000;
+      if (r === last) { m[i][j] += 1; m[j][i] += 1; }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const asB = colours[Math.min(Math.abs(cd[i] + 1), 5)] + (lastCol[i] === 1 ? colourRepeat : 0);
+    const asW = colours[Math.min(Math.abs(cd[i] - 1), 5)] + (lastCol[i] === 2 ? colourRepeat : 0);
+    for (let j = 0; j < n; j++) if (i !== j) { m[i][j] += asB; m[j][i] += asW; }
+    if (bye >= 0) { const c = colours[Math.min(Math.abs(cd[i]), 5)]; m[i][bye] += c; m[bye][i] += c; }
+  }
+  const E = elitism(round);
+  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+    const si = sc(i), sj = sc(j), f = si - sj, af = Math.abs(f);
+    let pf = PAPP_FLOAT[Math.min(af, 24)];
+    const lfi = i === bye ? 0 : lastFloat[i], lfj = j === bye ? 0 : lastFloat[j];
+    if (floatHist && f * lfi > 0) pf += 25;
+    if (floatHist && f * lfj < 0) pf += 25;
+    if (floatHist && round > 2) {
+      if (i !== bye && f * lfi < 0 && ((lfi < 0 && lastRes[i] === 0) || (lfi > 0 && lastRes[i] === 2))) pf -= 10;
+      if (j !== bye && f * lfj > 0 && ((lfj < 0 && lastRes[j] === 0) || (lfj > 0 && lastRes[j] === 2))) pf -= 10;
+    }
+    if (elite && f !== 0 && si >= 0 && sj >= 0) pf += Math.floor(E * (si + sj) * af / 2);
+    if (country && i < n && j < n && players[i].cc && players[i].cc === players[j].cc) pf += 2;
+    m[i][j] += pf; m[j][i] += pf;
+  }
+  const cost = (i, j) => Math.min(m[i][j], m[j][i]);
+  const black = (i, j) => (m[i][j] < m[j][i] ? true : m[i][j] > m[j][i] ? false : null);
+  return { n, N, bye, cost, black, m };
+}
+
+// Colours when PAPP's penalties are the same both ways: the latest round in which the two had
+// different colours decides (who had Black then gets White); otherwise either.
+export function pappColours(a, b, round, rand = Math.random) {
+  for (let r = round - 1; r >= 1; r--) {
+    const pa = a.hist.get(r)?.col || 0, pb = b.hist.get(r)?.col || 0;
+    if (pa === pb) continue;
+    if (pa === 1 || pb === 2) return [b, a];
+    return [a, b];
+  }
+  return rand() < 0.5 ? [a, b] : [b, a];
 }
 
 // Is `round` complete for these standings (every player who played it has a result)?
@@ -99,7 +188,37 @@ function colourClash(a, b) {
 
 // opts: { sameCountry: avoid two players of one country when it costs nothing else,
 //         colour: prefer opponents due the other colour, float: follow the float rule }
+// One PAPP pairing: the cheapest by pappTable, ties broken at random (PAPP shuffles the players
+// before every round; here each game also gets a random fraction of a point, below every real
+// difference, so every cheapest pairing can come up).
+const pappCache = new WeakMap(); // players array -> its table (the same players in every draw)
+export function samplePapp(players, round, rand, opts = {}) {
+  let T = pappCache.get(players);
+  if (!T || T.round !== round) { T = pappTable(players, round, opts); T.round = round; pappCache.set(players, T); }
+  const noise = new Float64Array(T.N * T.N);
+  for (let k = 0; k < noise.length; k++) noise[k] = Math.floor(rand() * 1000);
+  const cost = (i, j) => { const c = T.cost(i, j); return Number.isFinite(c) ? c * 1000 + noise[i * T.N + j] : c; };
+  let mate = minCostPerfectMatching(T.N, cost);
+  if (mate.some((x) => x < 0)) { // no pairing without a forbidden game: allow them as a last resort
+    mate = minCostPerfectMatching(T.N, (i, j) => { const c = cost(i, j); return Number.isFinite(c) ? c : 1e13; });
+  }
+  const out = [];
+  let total = 0;
+  for (let i = 0; i < T.N; i++) {
+    const j = mate[i];
+    if (j < i) continue;
+    total += T.cost(i, j);
+    if (i === T.bye || j === T.bye) { out.push([players[i === T.bye ? j : i].id, -1]); continue; }
+    const bl = T.black(i, j);
+    const [b, w] = bl === true ? [players[i], players[j]] : bl === false ? [players[j], players[i]] : pappColours(players[i], players[j], round, rand);
+    out.push([b.id, w.id]);
+  }
+  out.totalCost = total;
+  return out;
+}
+
 export function samplePairing(players, rand, opts = {}) {
+  if (opts.papp) return samplePapp(players, opts.round, rand, opts);
   const tries = opts.tries || 1;
   if (tries > 1) { // draw a few, keep the one that breaks the fewest rules
     let best = null, bestCost = Infinity;
@@ -165,8 +284,12 @@ export function samplePairing(players, rand, opts = {}) {
 // Returns { n, opp: Map(id -> Map(oppId -> { n, black })), scores: Map(id -> Map(points -> n)),
 // best: [[b, w]] }: opp[id].get(x).n / n is the chance id meets x (-1 = bye), .black how often id
 // has Black then; ranked: the 10 most likely distinct pairings drawn ({ pairs, count }), best = ranked[0].
-export function predict(players, { samples = 500, seed = 1, tries = 3, keep = 10, ...opts } = {}) {
-  opts.tries = tries; // keep the best of 3 drawn pairings: fits Flipthedisc's rounds best (back-test)
+// PAPP draws by default (opts.papp false: the older greedy draws, best of `tries`). budgetMs: stop
+// drawing after that long (but not before minSamples), so a large event does not take too long.
+export function predict(players, { samples = 500, seed = 1, papp = true, tries = papp ? 1 : 3, keep = 10, budgetMs = 0, minSamples = 100, ...opts } = {}) {
+  opts.tries = tries;
+  opts.papp = papp;
+  const t0 = Date.now();
   const rand = rng(seed);
   const opp = new Map();
   const scores = new Map();
@@ -184,7 +307,9 @@ export function predict(players, { samples = 500, seed = 1, tries = 3, keep = 10
       add(b, w, true);
       if (w !== -1) add(w, b, false);
     }
+    if (budgetMs && s + 1 >= minSamples && Date.now() - t0 > budgetMs) break;
   }
+  const n = drawn.length;
   // Distinct drawn pairings, most likely first (their pairs most likely together); count: how
   // often exactly this pairing was drawn.
   const distinct = new Map();
@@ -193,12 +318,12 @@ export function predict(players, { samples = 500, seed = 1, tries = 3, keep = 10
     const d = distinct.get(key);
     if (d) { d.count++; continue; }
     let sc = 0;
-    for (const [b, w] of pr) sc += Math.log(opp.get(b).get(w).n / samples);
+    for (const [b, w] of pr) sc += Math.log(opp.get(b).get(w).n / n);
     distinct.set(key, { pairs: pr, count: 1, sc });
   }
   const ranked = [...distinct.values()].sort((a, b) => b.sc - a.sc).slice(0, keep)
     .map(({ pairs, count }) => ({ pairs, count }));
-  return { n: samples, opp, scores, ranked, best: ranked.length ? ranked[0].pairs : [] };
+  return { n, opp, scores, ranked, best: ranked.length ? ranked[0].pairs : [] };
 }
 
 // ---------- Results not known yet ----------
