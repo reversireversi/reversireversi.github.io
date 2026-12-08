@@ -752,3 +752,41 @@ body.history-view main.app { display: none; }
 .hp-table.flip thead th:first-child { text-align: left; }
 .hp-table.flip tbody th { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .hp-table.flip td.all { font-weight: 700; border-left: 1px solid rgba(255,255,255,.2); }
+
+/* Prediction: tabs (Players / In tournament) and In tournament */
+.pred-tabs { display: flex; gap: 6px; margin-left: auto; }
+.pred-tabs button { padding: 5px 12px; font-size: 13px; opacity: .65; }
+.pred-tabs button.on { opacity: 1; box-shadow: inset 0 -2px 0 #8fc9ff; }
+@media (max-width: 600px) { .predict-page .hp-head { flex-wrap: wrap; } .pred-tabs { margin-left: 0; width: 100%; } .pred-tabs button { flex: 1; } }
+#pred-tourney[hidden], #pred-players[hidden] { display: none; }
+.tn-load { display: flex; gap: 8px; margin-top: 14px; }
+.tn-load input { flex: 1 1 auto; min-width: 0; padding: 6px 8px; font-size: 14px; }
+.tn-pick label { flex: 1 1 auto; min-width: 0; }
+#tn-events { flex: 1 1 auto; min-width: 0; width: 100%; }
+.tn-load button { flex: none; }
+#tn-search { flex: 1 1 200px; padding: 6px 8px; font-size: 14px; }
+.tn-h { font-size: 15px; font-weight: 600; margin: 18px 0 6px; }
+.tn-check { font-size: 13px; background: var(--panel); border-radius: 12px; padding: 8px 12px; margin: 12px 0 0; }
+.tn-table th, .tn-table td.tn-l, .tn-opps td.tn-l { text-align: left; }
+.tn-table { white-space: normal; }
+.tn-table thead th { min-width: 0; }
+.tn-table tbody th { position: static; background: none; }
+.tn-opps { margin: 0 0 10px; width: auto; }
+.tn-opps tbody th { position: static; background: none; }
+.tn-pts { color: var(--muted); font-size: 12px; margin-left: 4px; }
+.tn-cc { color: var(--muted); font-size: 11px; }
+.tn-ok { color: #2fbf7a; font-weight: 700; }
+.tn-real { color: #2fbf7a; }
+.tn-realrow th, .tn-realrow td { color: #2fbf7a; }
+#tn-info a { color: #8fc9ff; }
+.tn-results { background: var(--panel); border-radius: 12px; padding: 8px 12px; margin: 12px 0 0; font-size: 13px; }
+.tn-results summary { cursor: pointer; font-weight: 600; }
+.tn-results .hp-note { margin: 6px 0; }
+.tn-game { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+.tn-game:last-child { border-bottom: none; }
+.tn-gp { flex: 1 1 220px; }
+.tn-gb { display: flex; gap: 4px; }
+.tn-gb button { padding: 2px 8px; font-size: 12px; opacity: .6; }
+.tn-gb button.on { opacity: 1; box-shadow: inset 0 0 0 2px #8fc9ff; }
+.tn-gs { color: var(--muted); font-size: 11px; flex: 1 1 100%; }
+.tn-game.set .tn-gs { color: #f0be3c; }

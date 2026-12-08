@@ -12,6 +12,7 @@ import {
 import { dbGet, dbPut, dbDelete, dbRead, dbWriter, askPersist } from './device-store.js';
 import { initKifu } from './kifu.js';
 import { initThor, thorMove } from './thor.js';
+import { initTourney } from './tourney.js';
 
 // Offline support and "Add to Home Screen" app (see sw.js).
 if ('serviceWorker' in navigator && window.isSecureContext) {
@@ -2720,18 +2721,16 @@ initKifu({
 });
 
 // ---------- Start screen: Training (the app above) or Prediction (Players, from Thor games) ----------
-const thor = initThor({
-  $, store,
-  startVs: async (vs) => { // Train vs a player, from the Players list
-    await thor.load();
-    T.vs = vs;
-    thor.showPage(false);
-    showHome(false);
-    setMode('train');
-    renderVs();
-    startLine();
-  },
-});
+async function startVs(vs) { // Train vs a player, from Players or In tournament
+  await thor.load();
+  T.vs = vs;
+  thor.showPage(false);
+  showHome(false);
+  setMode('train');
+  renderVs();
+  startLine();
+}
+const thor = initThor({ $, store, startVs });
 function showHome(on) {
   document.body.classList.toggle('home-view', on);
   $('home-page').hidden = !on;
@@ -2742,7 +2741,13 @@ function renderVs() {
   if (T.vs) $('vs-name').textContent = T.vs.name;
 }
 $('btn-home-train').onclick = () => showHome(false);
-$('btn-home-predict').onclick = () => { showHome(false); thor.showPage(true); };
+// Prediction · In tournament (Flipthedisc events); Train vs a predicted opponent uses Players
+const tourney = initTourney({
+  $, store,
+  findPlayer: (given, surname) => thor.findPlayer(given, surname),
+  startVs,
+});
+$('btn-home-predict').onclick = () => { showHome(false); thor.showPage(true); tourney.show(); };
 $('btn-predict-back').onclick = () => { thor.showPage(false); showHome(true); };
 $('btn-home').onclick = () => showHome(true);
 $('btn-vs-stop').onclick = () => { clearTimeout(T.timer); T.lineId++; T.phase = 'idle'; T.vs = null; renderVs(); setFeedback('Back to the usual trainer: press <b>Next line</b> or <b>Start</b>.'); showButtons('btn-train-start'); };

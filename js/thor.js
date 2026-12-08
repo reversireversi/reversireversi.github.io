@@ -556,5 +556,25 @@ export function initThor(deps) {
   load(); // read the saved games in the background (needed by Train vs a player after a restart)
   // After a KifuBox import: OQ games changed.
   const reload = () => load(true).then(() => { if (!$('predict-page').hidden) { renderInfo(); renderList(); fillNames(); } });
-  return { showPage, load, reload };
+  // A tournament player (Flipthedisc: given name, surname) as a Thor player, for Train vs from
+  // Prediction · In tournament. Thor writes "Surname Given", cut to 19 characters.
+  let byNorm = null, byNormDb = null;
+  const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  function findPlayer(given, surname) {
+    if (!db || !db.nThorPlayers) return null;
+    if (byNormDb !== db) {
+      byNormDb = db; byNorm = new Map();
+      for (let i = 0; i < db.nThorPlayers; i++) { const c = counts.get(i); if (c && c.g) byNorm.set(norm(db.players[i]), i); }
+    }
+    const tries = [norm(`${surname} ${given}`), norm(`${given} ${surname}`)];
+    let p = -1;
+    for (const t of tries) { if (byNorm.has(t)) { p = byNorm.get(t); break; } }
+    if (p < 0) for (const [n, i] of byNorm) if (n.length >= 17 && tries.some((t) => t.startsWith(n))) { p = i; break; }
+    if (p < 0) return null;
+    const ids = idsFor(p);
+    let games = 0;
+    for (const i of ids) games += counts.get(i)?.g || 0;
+    return { ids, name: displayName(p), games };
+  }
+  return { showPage, load, reload, findPlayer };
 }

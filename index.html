@@ -350,15 +350,31 @@
   <section class="home-page" id="home-page" hidden>
     <h1>Reversi Trainer</h1>
     <button id="btn-home-train" class="home-btn"><b>Training</b><span>Analyse, Train and Endgame with your book</span></button>
-    <button id="btn-home-predict" class="home-btn"><b>Prediction</b><span>Players: train against a strong player's real choices (Thor and OQ games)</span></button>
+    <button id="btn-home-predict" class="home-btn"><b>Prediction</b><span>Players: train against a strong player's real choices (Thor and OQ games) · In tournament: guess the next round's pairings (Flipthedisc events)</span></button>
   </section>
 
-  <!-- Prediction: Players from the Thor database (read on this device only) -->
+  <!-- Prediction: Players from the Thor database (read on this device only) and In tournament (Flipthedisc events) -->
   <section class="history-page predict-page" id="predict-page" hidden>
     <div class="hp-head">
       <button id="btn-predict-back">&#x25C0; Home</button>
-      <h2>Prediction · Players</h2>
+      <h2>Prediction</h2>
+      <div class="pred-tabs"><button id="pred-tab-players">Players</button><button id="pred-tab-tourney">In tournament</button></div>
     </div>
+    <div id="pred-tourney" hidden>
+      <div class="backup-actions tn-load">
+        <input type="url" id="tn-link" placeholder="Flipthedisc event link (flipthedisc.com/live/…) or number" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="btn-tn-load">Load</button>
+      </div>
+      <div class="kf-filters tn-pick"><label>or <select id="tn-events"><option value="">Pick an event…</option></select></label></div>
+      <p class="hp-note" id="tn-info"></p>
+      <div class="kf-filters" id="tn-controls" hidden>
+        <label>Guess <select id="tn-round"></select></label>
+        <button id="btn-tn-refresh" class="small" title="Read the event again (new results or pairings)">Refresh</button>
+      </div>
+      <div id="tn-out"></div>
+      <p class="hp-note">How the guess is made: the world championship (WOC) rules of the WOF say, in this order: no rematch; the same number of points (otherwise as close as possible); Black and White the same number of times; floats; alternate colours; not two players of one country. Inside a score group Flipthedisc pairs at random, so many pairings that keep these rules are drawn and counted (the bye goes to a player with the fewest points who has not had one; it counts as a win). Colours: fewer Blacks so far gets Black, then the one who had White last round. While a round is being played, the next one can be guessed early: set the results you know; each unfinished game is given a result in every draw, by the ratings (Elo; draws 2%). Tested on 199 finished Flipthedisc events. Events are read from Flipthedisc (flipthedisc.com), thank you!</p>
+    </div>
+    <div id="pred-players">
     <div class="backup-actions th-pick">
       <button id="btn-thor-pick" title="Pick WTHOR.JOU, WTHOR.TRN and the WTH_YYYY.wtb files (and a ratings…txt file if you have one). Kept on this device; pick a newer year file again to update.">Pick Thor files…</button>
       <input type="file" id="thor-files" multiple hidden>
@@ -375,6 +391,7 @@
     <datalist id="thor-names"></datalist>
     <div class="kf-list" id="thor-list"></div>
     <p class="hp-note">The Thor database (WTHOR) is published by the FFO (the French federation). Thank you!</p>
+    </div>
   </section>
   <script type="module" src="js/main.js"></script>
 </body>
