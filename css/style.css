@@ -790,3 +790,10 @@ body.history-view main.app { display: none; }
 .tn-gb button.on { opacity: 1; box-shadow: inset 0 0 0 2px #8fc9ff; }
 .tn-gs { color: var(--muted); font-size: 11px; flex: 1 1 100%; }
 .tn-game.set .tn-gs { color: #f0be3c; }
+.tn-ph { display: flex; align-items: center; gap: 10px; margin: 18px 0 0; }
+.tn-ph .tn-h { margin: 0; flex: 1; text-align: center; }
+.tn-ph button { padding: 4px 12px; }
+.tn-ph button:disabled { opacity: .3; }
+.tn-pnote { text-align: center; margin: 2px 0 6px; }
+#tn-pairing .hp-scroll { touch-action: pan-y; }
+.tn-table tr.tn-diff th, .tn-table tr.tn-diff td { background: rgba(240,190,60,.12); }

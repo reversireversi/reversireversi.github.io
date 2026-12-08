@@ -164,8 +164,8 @@ export function samplePairing(players, rand, opts = {}) {
 // the round are not all known (see withResults): then each draw has its own results.
 // Returns { n, opp: Map(id -> Map(oppId -> { n, black })), scores: Map(id -> Map(points -> n)),
 // best: [[b, w]] }: opp[id].get(x).n / n is the chance id meets x (-1 = bye), .black how often id
-// has Black then; best is the drawn pairing whose pairs are the most likely ones together.
-export function predict(players, { samples = 500, seed = 1, tries = 3, ...opts } = {}) {
+// has Black then; ranked: the 10 most likely distinct pairings drawn ({ pairs, count }), best = ranked[0].
+export function predict(players, { samples = 500, seed = 1, tries = 3, keep = 10, ...opts } = {}) {
   opts.tries = tries; // keep the best of 3 drawn pairings: fits Flipthedisc's rounds best (back-test)
   const rand = rng(seed);
   const opp = new Map();
@@ -185,17 +185,20 @@ export function predict(players, { samples = 500, seed = 1, tries = 3, ...opts }
       if (w !== -1) add(w, b, false);
     }
   }
-  let best = null, bestScore = -Infinity;
-  const seen = new Set();
+  // Distinct drawn pairings, most likely first (their pairs most likely together); count: how
+  // often exactly this pairing was drawn.
+  const distinct = new Map();
   for (const pr of drawn) {
     const key = pr.map(([b, w]) => (b < w ? `${b}-${w}` : `${w}-${b}`)).sort().join(',');
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const d = distinct.get(key);
+    if (d) { d.count++; continue; }
     let sc = 0;
     for (const [b, w] of pr) sc += Math.log(opp.get(b).get(w).n / samples);
-    if (sc > bestScore) { bestScore = sc; best = pr; }
+    distinct.set(key, { pairs: pr, count: 1, sc });
   }
-  return { n: samples, opp, scores, best: best || [] };
+  const ranked = [...distinct.values()].sort((a, b) => b.sc - a.sc).slice(0, keep)
+    .map(({ pairs, count }) => ({ pairs, count }));
+  return { n: samples, opp, scores, ranked, best: ranked.length ? ranked[0].pairs : [] };
 }
 
 // ---------- Results not known yet ----------

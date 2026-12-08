@@ -22,6 +22,7 @@ export function initTourney(deps) {
   let q = '';
   let edits = new Map(); // results you set, see fixedFor
   let guessed = new Set(); // `${round}:${blackId}` set while the game was not finished
+  let alt = 0; // which of the most likely pairings is shown (0 = the most likely)
 
   // ---------- Tabs: Players | In tournament ----------
   function setTab(t) {
@@ -146,6 +147,7 @@ export function initTourney(deps) {
   }
 
   function run() {
+    alt = 0;
     $('tn-out').innerHTML = '<p class="hp-note">Drawing pairings…</p>';
     setTimeout(() => {
       const actual = actualPairs(ev.standings, round);
@@ -233,21 +235,67 @@ export function initTourney(deps) {
         + ` ${top} of ${players.length} players got their most likely opponent; on average the real opponent had <b>${pct(sum / players.length)}</b>${res.changed ? ' (with the results you changed)' : ''}.</p>`;
     }
 
-    // Most likely pairing, best-placed pairs first
-    const rows = pr.best.map(([b, w]) => ({ b, w, top: Math.max(scoreOf(b).mean, w === -1 ? -1 : scoreOf(w).mean) }))
-      .sort((x, y) => y.top - x.top);
-    html += `<h3 class="tn-h">Most likely pairing · round ${round}</h3><div class="hp-scroll"><table class="hp-table tn-table"><thead><tr><th>Black</th><th>White</th><th>Chance of this pair</th>${actual.length ? '<th>Real</th>' : ''}</tr></thead><tbody>`
-      + rows.map(({ b, w }) => {
-        const real = actual.length ? `<td>${actualSet.has(pairKey(b, w)) ? '<span class="tn-ok">✓</span>' : ''}</td>` : '';
-        return `<tr><th>${who(b)}</th><td class="tn-l">${w === -1 ? '<i>Bye</i>' : who(w)}</td><td>${pct(chance(b, w))}</td>${real}</tr>`;
-      }).join('') + '</tbody></table></div>';
+    // The most likely pairings: one at a time, swipe or ◀ ▶ for the next ones
+    html += '<div id="tn-pairing"></div>';
 
     // By player
     html += `<h3 class="tn-h">By player</h3><div class="kf-filters"><input type="search" id="tn-search" placeholder="Find a player" value="${esc(q)}" autocomplete="off" autocapitalize="off" spellcheck="false"></div><div class="kf-list" id="tn-list"></div>`;
     $('tn-out').innerHTML = html;
     $('tn-search').oninput = (e) => { q = e.target.value; renderList(); };
+    renderPairing();
     renderList();
   }
+
+  // Pairing number `alt` (0 = the most likely), best-placed pairs first. Pairs not in the most
+  // likely pairing are marked.
+  const ordinal = (k) => (k === 1 ? 'Most likely' : `${k}${k % 10 === 2 && k !== 12 ? 'nd' : k % 10 === 3 && k !== 13 ? 'rd' : 'th'} most likely`);
+  function renderPairing() {
+    const el = $('tn-pairing');
+    if (!el) return;
+    const { pr, actual } = res;
+    const list = pr.ranked;
+    if (!list.length) { el.innerHTML = ''; return; }
+    alt = Math.max(0, Math.min(alt, list.length - 1));
+    const { pairs, count } = list[alt];
+    const chance = (a, b) => { const e = pr.opp.get(a)?.get(b); return e ? e.n / pr.n : 0; };
+    const actualSet = new Set(actual.map(([b, w]) => pairKey(b, w)));
+    const firstSet = new Set(list[0].pairs.map(([b, w]) => pairKey(b, w)));
+    const rows = pairs.map(([b, w]) => ({ b, w, top: Math.max(scoreOf(b).mean, w === -1 ? -1 : scoreOf(w).mean) }))
+      .sort((x, y) => y.top - x.top);
+    const diff = alt ? pairs.filter(([b, w]) => !firstSet.has(pairKey(b, w))).length : 0;
+    const hit = actual.length ? pairs.filter(([b, w]) => actualSet.has(pairKey(b, w))).length : 0;
+    const notes = [];
+    if (alt) notes.push(`${diff} pair${diff === 1 ? '' : 's'} not in the most likely one (marked)`);
+    if (count > 1) notes.push(`drawn ${count} times of ${pr.n}`);
+    if (actual.length) notes.push(`${hit} of ${actual.length} pairs real`);
+    el.innerHTML = `<div class="tn-ph"><button class="small" data-alt="-1"${alt ? '' : ' disabled'} title="More likely pairing">◀</button>`
+      + `<h3 class="tn-h">${ordinal(alt + 1)} pairing · round ${round} <span class="tn-pts">${alt + 1}/${list.length}</span></h3>`
+      + `<button class="small" data-alt="1"${alt < list.length - 1 ? '' : ' disabled'} title="Next likely pairing">▶</button></div>`
+      + (notes.length ? `<p class="hp-note tn-pnote">${notes.join(' · ')}. Swipe the table or use ◀ ▶ for the others.</p>` : '<p class="hp-note tn-pnote">Swipe the table or use ◀ ▶ for the next most likely pairings.</p>')
+      + `<div class="hp-scroll"><table class="hp-table tn-table"><thead><tr><th>Black</th><th>White</th><th>Chance of this pair</th>${actual.length ? '<th>Real</th>' : ''}</tr></thead><tbody>`
+      + rows.map(({ b, w }) => {
+        const real = actual.length ? `<td>${actualSet.has(pairKey(b, w)) ? '<span class="tn-ok">✓</span>' : ''}</td>` : '';
+        const changed = alt && !firstSet.has(pairKey(b, w));
+        return `<tr${changed ? ' class="tn-diff"' : ''}><th>${who(b)}</th><td class="tn-l">${w === -1 ? '<i>Bye</i>' : who(w)}</td><td>${pct(chance(b, w))}</td>${real}</tr>`;
+      }).join('') + '</tbody></table></div>';
+  }
+  function stepPairing(d) {
+    const n = res ? res.pr.ranked.length : 0;
+    const next = Math.max(0, Math.min(alt + d, n - 1));
+    if (next !== alt) { alt = next; renderPairing(); }
+  }
+  // Swipe on the pairing: finger to the left shows the next one, to the right the one before.
+  let touch = null;
+  $('tn-out').addEventListener('touchstart', (e) => {
+    if (!e.target.closest('#tn-pairing') || e.touches.length !== 1) { touch = null; return; }
+    touch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }, { passive: true });
+  $('tn-out').addEventListener('touchend', (e) => {
+    if (!touch) return;
+    const dx = e.changedTouches[0].clientX - touch.x, dy = e.changedTouches[0].clientY - touch.y;
+    touch = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) stepPairing(dx < 0 ? 1 : -1);
+  }, { passive: true });
 
   function oppList(id) { // [{ o, p, black }] most likely first
     const m = res.pr.opp.get(id) || new Map();
@@ -294,6 +342,8 @@ export function initTourney(deps) {
   }
 
   $('tn-out').addEventListener('click', (e) => {
+    const ab = e.target.closest('[data-alt]');
+    if (ab) { stepPairing(Number(ab.dataset.alt)); return; }
     const rb = e.target.closest('[data-res]');
     if (rb) { // a result of the round before, set by you
       const r = res.prev, b = Number(rb.dataset.b), m = fixedFor(r);
