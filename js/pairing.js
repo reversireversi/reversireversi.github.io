@@ -3,11 +3,11 @@ import { minCostPerfectMatching } from './matching.js';
 // Prediction · In tournament: guess the next round's pairings of a Swiss tournament.
 //
 // Flipthedisc pairs much like PAPP (see pappTable): on 360 of its finished events, 65% of the
-// rounds are exactly the cheapest PAPP pairing, 96% within one half-point float of it. Inside a
+// rounds are exactly the cheapest PAPP pairing (67% with the Flipthedisc float rules), 96% within one half-point float of it. Inside a
 // score group the players meet about at random, as PAPP shuffles them before every round. So
 // predict() draws the cheapest pairing many times with random tie-breaks and counts how often
-// each pair comes up (back-test: the real opponent got 30% on average, against 25% with the
-// older greedy draws, samplePairing without papp). The WOC rules II.7.2 give the same priorities:
+// each pair comes up (back-test: the real opponent got 33% on average with the Flipthedisc float
+// rules, 31% with PAPP's own, 25% with the older greedy draws, samplePairing without papp). The WOC rules II.7.2 give the same priorities:
 // no rematch, same points, colour balance, floats, alternate colours, not the same country.
 // A bye (odd number of players) counts as a win (1 point) on Flipthedisc.
 //
@@ -69,6 +69,11 @@ export function playersBefore(standings, round) {
 //     back after floating up and losing / floating down and winning; "elitism": + E * (sum of
 //     the two scores) * d / 2 (half points; E = 100 rounds 1-3, 200 4-5, 300 6-9, 400 later);
 //   same country: 2. Bye: a player with one half point less than the lowest score; never twice.
+// Flipthedisc balances floats a little differently (its developer: floating is one of the few
+// differences). What fits its 360 finished events best, and is the default here: the float
+// direction is the sum of all earlier floats, not only last round's (floatAll); -10 for floating
+// back whatever the result (backAlways, PAPP's older rule); no elitism (elite). Back-test: real
+// opponent 32.9% on average, against 30.7% with PAPP's rules (opts floatAll, backAlways, elite).
 // cost(i, j) of players i, j (index in `players`, players.length = bye) is the cheaper colour
 // order; black(i, j) says if i has Black then (null: the same, see pappColours).
 const PAPP_COLOUR = [0, 20, 105, 225, 530, 1075];
@@ -77,7 +82,7 @@ const PAPP_FLOAT = [0, 20000, 40588, 62785, 87119, 114041, 143998, 177453, 21490
 const PAPP_INF = Infinity;
 const elitism = (round) => (round <= 3 ? 100 : round <= 5 ? 200 : round <= 9 ? 300 : 400);
 
-export function pappTable(players, round, { country = true, elite = true, floatHist = true, colourRepeat = 15, colours = PAPP_COLOUR } = {}) {
+export function pappTable(players, round, { country = true, elite = false, floatHist = true, floatAll = true, backAlways = true, colourRepeat = 15, colours = PAPP_COLOUR } = {}) {
   const n = players.length;
   const N = n % 2 ? n + 1 : n; // with the bye as player n
   const bye = n % 2 ? n : -1;
@@ -87,7 +92,10 @@ export function pappTable(players, round, { country = true, elite = true, floatH
   const sc = (i) => (i === bye ? minScore - 1 : hs[i]);
   const cd = players.map((p) => p.nb - p.nw);
   const lastCol = players.map((p) => p.hist.get(last)?.col || 0);
-  const lastFloat = players.map((p) => p.hist.get(last)?.float || 0); // > 0: floated down
+  // > 0: floated down. Flipthedisc (floatAll): the sign of all earlier floats added up; PAPP: last round's.
+  const lastFloat = players.map((p) => (floatAll
+    ? Math.sign([...p.hist.values()].reduce((s, h) => s + (h.float || 0), 0))
+    : p.hist.get(last)?.float || 0));
   const lastRes = players.map((p) => p.hist.get(last)?.res ?? 0);
   const idx = new Map(players.map((p, i) => [p.id, i]));
   // m[i][j]: i has Black against j
@@ -117,9 +125,10 @@ export function pappTable(players, round, { country = true, elite = true, floatH
     const lfi = i === bye ? 0 : lastFloat[i], lfj = j === bye ? 0 : lastFloat[j];
     if (floatHist && f * lfi > 0) pf += 25;
     if (floatHist && f * lfj < 0) pf += 25;
-    if (floatHist && round > 2) {
-      if (i !== bye && f * lfi < 0 && ((lfi < 0 && lastRes[i] === 0) || (lfi > 0 && lastRes[i] === 2))) pf -= 10;
-      if (j !== bye && f * lfj > 0 && ((lfj < 0 && lastRes[j] === 0) || (lfj > 0 && lastRes[j] === 2))) pf -= 10;
+    if (floatHist && round > 2) { // floating back: always (Flipthedisc, backAlways), or only after losing up / winning down (PAPP)
+      const back = (lf, res) => backAlways || (lf < 0 && res === 0) || (lf > 0 && res === 2);
+      if (i !== bye && f * lfi < 0 && back(lfi, lastRes[i])) pf -= 10;
+      if (j !== bye && f * lfj > 0 && back(lfj, lastRes[j])) pf -= 10;
     }
     if (elite && f !== 0 && si >= 0 && sj >= 0) pf += Math.floor(E * (si + sj) * af / 2);
     if (country && i < n && j < n && players[i].cc && players[i].cc === players[j].cc) pf += 2;
