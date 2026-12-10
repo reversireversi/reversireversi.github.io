@@ -492,7 +492,14 @@ button, select, .board, .mv, .mc-bars, .tab { touch-action: manipulation; }
     padding: max(6px, env(safe-area-inset-top)) calc(6px + env(safe-area-inset-right))
              calc(16px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left));
   }
-  /* board, then the panel, then the chart */
+  /* tabs, Home and disc count, then the board, then the panel, then the chart */
+  .panel-top {
+    order: 0; width: calc(var(--board) + 2 * var(--pad));
+    display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px;
+  }
+  .panel-top .tabs { order: 1; margin: 0; }
+  .panel-top .panel-head { order: 2; margin: 0; }
+  .panel-top .score { order: 3; grid-column: 1 / -1; margin: 0; }
   .board-area { display: contents; }
   .frame { order: 1; border-radius: 10px; }
   .board-note { order: 1; margin-top: -4px; }

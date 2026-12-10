@@ -1354,6 +1354,14 @@ function placeNav() {
   else navHome.before(navEl);
 }
 phone.addEventListener('change', placeNav);
+// On phones Home, the tabs and the disc count sit above the board; elsewhere at the top of the panel.
+const panelTop = $('panel-top');
+function placePanelTop() {
+  if (phone.matches) document.querySelector('main.app').prepend(panelTop);
+  else document.querySelector('.panel').prepend(panelTop);
+}
+phone.addEventListener('change', placePanelTop);
+placePanelTop();
 
 // ---------- Train Endgame: start positions and exact scores ----------
 // endPos: null (not searched), { progress } while searching, { moves, lens, scores, start } when found (see endgame-worker.js).
