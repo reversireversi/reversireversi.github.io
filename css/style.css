@@ -439,6 +439,11 @@ body.training.exploring .mv { cursor: pointer; }
 .cell.wrong { box-shadow: inset 0 0 0 3px #ff6f61; }
 .cell.right { box-shadow: inset 0 0 0 3px #7dffad; }
 
+/* Depth of the Edax scores on the board */
+.board-note { width: calc(var(--board) + 2 * var(--pad)); margin-top: 8px; text-align: center; font-size: 13px; color: var(--muted); }
+.board-note[hidden] { display: none; }
+.board-note b { color: var(--text); font-weight: 600; }
+
 /* ---------- Answers by move (Train) ---------- */
 .move-chart {
   width: calc(var(--board) + 2 * var(--pad));
@@ -490,6 +495,7 @@ button, select, .board, .mv, .mc-bars, .tab { touch-action: manipulation; }
   /* board, then the panel, then the chart */
   .board-area { display: contents; }
   .frame { order: 1; border-radius: 10px; }
+  .board-note { order: 1; margin-top: -4px; }
   .panel { order: 2; padding: 12px; border-radius: 12px; backdrop-filter: none; }
   .move-chart { order: 3; margin-top: 0; }
   .coords { font-size: 11px; }

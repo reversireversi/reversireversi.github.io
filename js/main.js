@@ -254,6 +254,19 @@ let anaToken = 0;
 const cache = new Map(); // "board|level" -> { moves, ms }
 
 const QUICK_LEVEL = 8;
+// Most empty squares Edax solves exactly at a level (its LEVEL table). In such positions a quick
+// level-8 search first makes Edax run all its depths at 100% instead of 73%: the depth-by-depth
+// numbers come much later (measured, 24 empties: depth 14 after 19 s instead of 2 s, nothing more
+// until the exact result vs 73% and 87% results on the way) and the total is a little longer.
+function exactEmpties(lv) {
+  if (lv >= 60) return 60;
+  if (lv <= 10) return 2 * lv;
+  if (lv <= 18) return 21;
+  if (lv <= 24) return 24;
+  if (lv <= 29) return 27;
+  if (lv <= 35) return 30;
+  return lv - 6;
+}
 
 // ---------- Time-capped analysis (Train) ----------
 // Edax runs at rising levels up to `target`; when `capMs` runs out, the deepest finished level
@@ -436,14 +449,31 @@ function bookList(st, info) {
 
 function paintBoard() {
   if (isTrain()) {
-    if (!exploring()) return;
+    if (!exploring()) { boardNote(null); return; }
     for (const c of cells) c.classList.remove('wrong', 'right');
-    if (T.phase === 'wrong' && atAnchor()) { paintAnchorMarks(); return; }
+    if (T.phase === 'wrong' && atAnchor()) { boardNote(null); paintAnchorMarks(); return; }
   }
-  if (bookOn && bookInfo) paintScores(bookList(cur(), bookInfo).concat(edaxExtra()), false);
-  else if (edaxView) paintScores(edaxView.res.moves.map((m) => ({ sq: moveSq(m.move), score: m.score })), edaxView.partial);
-  else clearBoardScores();
+  let edax = null; // the Edax result whose scores are drawn, if any
+  if (bookOn && bookInfo) {
+    const extra = edaxExtra();
+    paintScores(bookList(cur(), bookInfo).concat(extra), false);
+    if (extra.length) edax = edaxView;
+  } else if (edaxView) {
+    paintScores(edaxView.res.moves.map((m) => ({ sq: moveSq(m.move), score: m.score })), edaxView.partial);
+    edax = edaxView;
+  } else clearBoardScores();
+  boardNote(edax);
   paintPct();
+}
+// Under the board: the depth of the Edax scores drawn on it, e.g. "Edax depth: 22@73% · thinking…".
+function boardNote(view) {
+  const el = $('board-note');
+  if (!el) return;
+  el.hidden = !view;
+  if (!view) return;
+  const d = analysisDepthText(view.res);
+  el.innerHTML = (d === 'exact' ? 'Edax: <b>exact</b>' : `Edax depth: <b>${d.replace('depth ', '')}</b>`)
+    + (view.partial ? ' · thinking…' : '');
 }
 
 // Analyse with Book and Edax on, in book: Edax scores for the legal moves that have no book
@@ -493,11 +523,14 @@ function showAnalysis(res, partial, ms) {
     lines.appendChild(row);
   }
 
-  const d = moves[0];
-  const depthText = d.selectivity < 100 ? `depth ${d.depth}@${d.selectivity}%` : `depth ${d.depth}`;
-  const exact = d.depth >= res.empties && d.selectivity === 100;
-  setEngineStatus(partial ? `Thinking… (quick ${depthText})`
-    : `Level ${level} · ${exact ? 'exact' : depthText}${ms != null ? ` · ${(ms / 1000).toFixed(1)}s` : ''}`);
+  setEngineStatus(partial ? `Thinking… (quick ${analysisDepthText(res)})`
+    : `Level ${level} · ${analysisDepthText(res)}${ms != null ? ` · ${(ms / 1000).toFixed(1)}s` : ''}`);
+}
+// "depth 22@73%", "depth 24" or "exact" for an analysis result (its best move's search).
+function analysisDepthText(res) {
+  const d = res.moves.reduce((a, b) => (b.score > a.score ? b : a));
+  if (d.depth >= res.empties && d.selectivity === 100) return 'exact';
+  return d.selectivity < 100 ? `depth ${d.depth}@${d.selectivity}%` : `depth ${d.depth}`;
 }
 
 // ---------- Opening book ----------
@@ -685,14 +718,31 @@ async function requestAnalysis() {
   if (engineState !== 'ready') { setEngineStatus('Loading Edax…'); }
   else setEngineStatus('Thinking…');
 
-  if (level > QUICK_LEVEL) {
+  // A quick level-8 search first (numbers at once; in the midgame it also makes the full search
+  // faster, about a third at level 20), then the full one. Not where the full search solves exactly
+  // (see exactEmpties) when the engine reports each finished depth: the first depths come within a
+  // moment anyway. Engine builds that report each finished depth update the numbers as they go.
+  const empties = st.board.filter((v) => v === 0).length;
+  if (level > QUICK_LEVEL && !(engine.progress && empties <= exactEmpties(level))) {
     const quick = await engine.analyze(board, QUICK_LEVEL, 60);
     if (token !== anaToken || quick.stale) return;
     if (quick.error) { setEngineStatus('Engine error: ' + quick.error, true); return; }
     showAnalysis(quick, true);
   }
   const t = performance.now();
-  const res = await engine.analyze(board, level, 60);
+  let step = null, tick = 0; // the latest finished depth, shown with the time so far
+  const thinking = () => {
+    if (token !== anaToken) { clearInterval(tick); return; }
+    setEngineStatus(`Thinking… level ${level} · ${analysisDepthText(step)} · ${((performance.now() - t) / 1000).toFixed(0)}s`);
+  };
+  const res = await engine.analyze(board, level, 60, (r) => {
+    if (token !== anaToken || !r.moves || !r.moves.length) return;
+    step = { empties: r.empties, moves: r.moves.map((m) => ({ ...m, depth: r.depth, selectivity: r.selectivity })) };
+    showAnalysis(step, true);
+    thinking();
+    if (!tick) tick = setInterval(thinking, 1000);
+  });
+  clearInterval(tick);
   if (token !== anaToken || res.stale) return;
   if (res.error) { setEngineStatus('Engine error: ' + res.error, true); return; }
   res.ms = performance.now() - t;

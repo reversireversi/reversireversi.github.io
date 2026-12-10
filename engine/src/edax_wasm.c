@@ -14,16 +14,15 @@
 static Search g_search;
 static bool g_ready = false;
 static char g_out[32768];
+static char g_progress[4096];
 
 static void quiet_observer(Result *r) { (void) r; }
 
-/* 0 = silent; 1..3 = Edax's own progress output (to the console / worker log). */
-EMSCRIPTEN_KEEPALIVE void edax_set_verbosity(int v)
-{
-	options.verbosity = v;
-	g_search.options.verbosity = v;
-	g_search.observer = v ? search_observer : quiet_observer;
-}
+/* Progress: Module.onProgress(json) is called from JavaScript (the worker) if it is set. */
+EM_JS_DEPS(edax_progress_deps, "$UTF8ToString");
+EM_JS(void, js_progress, (const char *json), {
+	if (Module.onProgress) Module.onProgress(UTF8ToString(json));
+});
 
 static int square_to_text(int x, char *buf)
 {
@@ -32,6 +31,49 @@ static int square_to_text(int x, char *buf)
 	buf[0] = (char) ('a' + (x & 7));
 	buf[1] = (char) ('1' + (x >> 3));
 	return 2;
+}
+
+/*
+ * Observer of the first (all-moves) search of edax_analyze, with verbosity 2: Edax calls it once
+ * before the iterations (skipped: the move scores are only sort keys then) and after each finished
+ * iteration (depth, or selectivity in the endgame). Every root move then has its score at that
+ * depth, as the root is searched with a full window for all moves (multipv_depth = 60). Sends
+ *   {"empties":E,"depth":D,"selectivity":P,"moves":[{"move":"f5","score":2,"pv":"f5d6"},...]}
+ * (best first; the pv only for the best move).
+ */
+static int g_progress_calls = 0;
+static void progress_observer(Result *r)
+{
+	Search *s = &g_search;
+	Move *move;
+	int pos, k, p;
+	char mv[3], pv[2 * GAME_SIZE + 1];
+
+	if (g_progress_calls++ == 0) return;
+	if (s->stop != RUNNING) return;
+	p = 0;
+	for (k = 0; k < r->pv.n_moves && p < 2 * GAME_SIZE; ++k) p += square_to_text(r->pv.move[k], pv + p);
+	pv[p] = '\0';
+	pos = snprintf(g_progress, sizeof g_progress, "{\"empties\":%d,\"depth\":%d,\"selectivity\":%d,\"moves\":[",
+		s->n_empties, r->depth, selectivity_table[r->selectivity].percent);
+	k = 0;
+	foreach_move(move, &s->movelist) {
+		square_to_text(move->x, mv); mv[2] = '\0';
+		pos += snprintf(g_progress + pos, sizeof g_progress - pos, "%s{\"move\":\"%s\",\"score\":%d,\"pv\":\"%s\"}",
+			k ? "," : "", mv, move->score, move->x == r->move ? pv : "");
+		++k;
+		if (pos >= (int) sizeof g_progress - 200) break;
+	}
+	snprintf(g_progress + pos, sizeof g_progress - pos, "]}");
+	js_progress(g_progress);
+}
+
+/* 0 = silent; 1..3 = Edax's own progress output (to the console / worker log). */
+EMSCRIPTEN_KEEPALIVE void edax_set_verbosity(int v)
+{
+	options.verbosity = v;
+	g_search.options.verbosity = v;
+	g_search.observer = v ? search_observer : quiet_observer;
 }
 
 /* Load eval weights and allocate the search. hash_bits: 18..24 (2^bits entries). */
@@ -62,8 +104,15 @@ EMSCRIPTEN_KEEPALIVE int edax_init(int hash_bits)
  * Returns JSON:
  *   {"empties":E,"moves":[{"move":"f5","score":2,"depth":21,"selectivity":73,"pv":"f5d6c3"},...]}
  * Scores are from the side to move, in discs.
+ * progress: 1 = report each finished iteration of the first search through Module.onProgress.
  */
+EMSCRIPTEN_KEEPALIVE const char *edax_analyze_progress(const char *board_text, int level, int n, int progress);
 EMSCRIPTEN_KEEPALIVE const char *edax_analyze(const char *board_text, int level, int n)
+{
+	return edax_analyze_progress(board_text, level, n, 0);
+}
+
+EMSCRIPTEN_KEEPALIVE const char *edax_analyze_progress(const char *board_text, int level, int n, int progress)
 {
 	Board board;
 	Search *s = &g_search;
@@ -85,7 +134,17 @@ EMSCRIPTEN_KEEPALIVE const char *edax_analyze(const char *board_text, int level,
 		search_set_game_time(s, TIME_MAX);
 		/* Same as Edax's "hint": exact scores when more moves follow. */
 		if (i < n - 1) s->options.multipv_depth = 60;
+		/* Progress only for the first search, which scores all moves; the others are quick (hash). */
+		int saved_verbosity = s->options.verbosity;
+		void (*saved_observer)(Result *) = s->observer;
+		if (progress && i == 0 && n > 1 && saved_verbosity == 0) {
+			g_progress_calls = 0;
+			s->options.verbosity = 2;
+			s->observer = progress_observer;
+		}
 		search_run(s);
+		s->options.verbosity = saved_verbosity;
+		s->observer = saved_observer;
 		s->options.multipv_depth = MULTIPV_DEPTH;
 
 		Result *r = s->result;

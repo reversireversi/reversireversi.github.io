@@ -16,6 +16,7 @@ export class Engine {
 
   spawn() {
     this.ready = false;
+    this.progress = false; // the engine build sends each finished depth (known when ready)
     this.current = null;
     this.worker = new Worker(this.url);
     this.worker.onmessage = (e) => this.onMessage(e.data);
@@ -25,7 +26,12 @@ export class Engine {
 
   onMessage(d) {
     if (d.type === 'log') return;
-    if (d.type === 'ready') { this.ready = true; this.onStatus('ready'); this.pump(); return; }
+    if (d.type === 'ready') { this.ready = true; this.progress = !!d.progress; this.onStatus('ready'); this.pump(); return; }
+    if (d.type === 'progress') { // a finished depth of the running search
+      const job = this.current;
+      if (job && job.id === d.id && job.onProgress) job.onProgress(d.result);
+      return;
+    }
     if (d.type === 'error') { this.onStatus('error', d.error); return; }
     const job = this.current;
     this.current = null;
@@ -35,10 +41,12 @@ export class Engine {
   }
 
   // board: 64 chars a1..h8 ('X','O','-') + ' X' or ' O'
-  analyze(board, level, n = 60) {
+  // onProgress(result): called after each finished depth while the search runs (same shape as
+  // the final result, all moves at that depth), if the engine build supports it (this.progress).
+  analyze(board, level, n = 60, onProgress = null) {
     return new Promise((resolve) => {
       if (this.pending) this.pending.resolve({ stale: true });
-      this.pending = { id: ++this.seq, board, level, n, resolve };
+      this.pending = { id: ++this.seq, board, level, n, onProgress, resolve };
       if (this.current) {
         clearTimeout(this.killTimer);
         const running = this.current;
@@ -79,7 +87,7 @@ export class Engine {
     this.pending = null;
     job.started = performance.now();
     this.current = job;
-    this.worker.postMessage({ id: job.id, board: job.board, level: job.level, n: job.n });
+    this.worker.postMessage({ id: job.id, board: job.board, level: job.level, n: job.n, progress: !!job.onProgress });
   }
 }
 

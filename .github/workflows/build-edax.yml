@@ -48,7 +48,7 @@ jobs:
             -sMODULARIZE=1 -sEXPORT_NAME=createEdax -sENVIRONMENT=worker \
             -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=64MB -sSTACK_SIZE=8MB \
             -sFORCE_FILESYSTEM=1 \
-            -sEXPORTED_FUNCTIONS=_edax_init,_edax_analyze,_edax_set_verbosity \
+            -sEXPORTED_FUNCTIONS=_edax_init,_edax_analyze,_edax_analyze_progress,_edax_set_verbosity \
             -sEXPORTED_RUNTIME_METHODS=ccall,cwrap,FS"
           EMCC="docker run --rm -v $PWD:/src -w /src -u $(id -u):$(id -g) -e HOME=/tmp -e EM_CACHE=/tmp/emcache $EMSDK_IMAGE emcc"
           # Release build
