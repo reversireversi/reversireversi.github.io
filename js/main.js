@@ -816,9 +816,24 @@ function renderHistory() {
   $('hp-note').textContent = days.length
     ? `Train, you play ${who} (follows "You play"). Days are counted from when each answer started being saved with its date; older answers have no date and are not included.`
     : `No dated Train answers yet for ${who}.`;
-  const cell = (d, k) => `<td class="${k}${d[k] ? '' : ' zero'}">${d[k]}</td>`;
+  // Correct, Warning, Wrong and Accepted with their share of the answers: whole percents that add up
+  // to exactly 100 (largest remainders get the leftover points).
+  const PCT_KEYS = ['c', 'w', 'x', 'a'];
+  const shares = (d) => {
+    const n = PCT_KEYS.reduce((s, k) => s + d[k], 0);
+    if (!n) return {};
+    const raw = PCT_KEYS.map((k) => (100 * d[k]) / n);
+    const out = raw.map(Math.floor);
+    let left = 100 - out.reduce((s, v) => s + v, 0);
+    for (const i of raw.map((v, i) => i).sort((i, j) => (raw[j] - out[j]) - (raw[i] - out[i]))) if (left-- > 0) out[i]++;
+    return Object.fromEntries(PCT_KEYS.map((k, i) => [k, out[i]]));
+  };
+  const show = (d, k) => (d.pct && k in d.pct ? `${d[k]} <span class="hp-pct">(${d.pct[k]}%)</span>` : d[k]);
+  const cell = (d, k) => `<td class="${k}${d[k] ? '' : ' zero'}">${show(d, k)}</td>`;
   const sum = { day: 'All days' };
   for (const [k] of HP_COLS) sum[k] = days.reduce((s, d) => s + d[k], 0);
+  for (const d of days) d.pct = shares(d);
+  sum.pct = shares(sum);
   sum.positions = '–'; // positions repeat across days
   const fmtDay = (s) => new Date(s + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
   const t = $('hp-table');
@@ -826,13 +841,13 @@ function renderHistory() {
   if (!days.length) { t.innerHTML = ''; return; }
   if (phone.matches) { // phones: one row per figure, one column per day (newest first), then all days
     t.innerHTML = `<thead><tr><th></th>${days.map((d) => `<th>${fmtDay(d.day)}</th>`).join('')}<th>${sum.day}</th></tr></thead><tbody>`
-      + HP_COLS.map(([k, name]) => `<tr><th>${name}</th>${days.map((d) => cell(d, k)).join('')}<td class="${k} all${sum[k] ? '' : ' zero'}">${sum[k]}</td></tr>`).join('')
+      + HP_COLS.map(([k, name]) => `<tr><th>${name}</th>${days.map((d) => cell(d, k)).join('')}<td class="${k} all${sum[k] ? '' : ' zero'}">${show(sum, k)}</td></tr>`).join('')
       + '</tbody>';
     return;
   }
   t.innerHTML = `<thead><tr><th>Day</th>${HP_COLS.map(([, n]) => `<th>${n}</th>`).join('')}</tr></thead><tbody>`
     + days.map((d) => `<tr><th>${fmtDay(d.day)}</th>${HP_COLS.map(([k]) => cell(d, k)).join('')}</tr>`).join('')
-    + `</tbody><tfoot><tr><th>${sum.day}</th>${HP_COLS.map(([k]) => `<td class="${k}${sum[k] ? '' : ' zero'}">${sum[k]}</td>`).join('')}</tr></tfoot>`;
+    + `</tbody><tfoot><tr><th>${sum.day}</th>${HP_COLS.map(([k]) => cell(sum, k)).join('')}</tr></tfoot>`;
 }
 function showHistory(on) {
   document.body.classList.toggle('history-view', on);
