@@ -30,7 +30,7 @@ var readyPromise = new Promise((resolve, reject) => {
   readyPromiseReject = reject;
 });
 
-[ "_edax_init", "_edax_analyze", "_edax_set_verbosity", "_memory", "___indirect_function_table", "___set_stack_limits", "onRuntimeInitialized" ].forEach(prop => {
+[ "_edax_init", "_edax_analyze", "_edax_analyze_progress", "_edax_set_verbosity", "_memory", "___indirect_function_table", "___em_lib_deps_edax_progress_deps", "_js_progress", "___set_stack_limits", "onRuntimeInitialized" ].forEach(prop => {
   if (!Object.getOwnPropertyDescriptor(readyPromise, prop)) {
     Object.defineProperty(readyPromise, prop, {
       get: () => abort("You are getting " + prop + " on the Promise object, instead of the instance. Use .then() to get called back with the instance, see the MODULARIZE docs in src/settings.js"),
@@ -909,6 +909,10 @@ function dbg(...args) {
 
 // end include: runtime_debug.js
 // === Body ===
+function js_progress(json) {
+  if (Module.onProgress) Module.onProgress(UTF8ToString(json));
+}
+
 // end include: preamble.js
 class ExitStatus {
   name="ExitStatus";
@@ -4529,6 +4533,7 @@ var wasmImports = {
   /** @export */ fd_read: _fd_read,
   /** @export */ fd_seek: _fd_seek,
   /** @export */ fd_write: _fd_write,
+  /** @export */ js_progress,
   /** @export */ segfault
 };
 
@@ -4549,6 +4554,8 @@ var _edax_set_verbosity = Module["_edax_set_verbosity"] = createExportWrapper("e
 var _edax_init = Module["_edax_init"] = createExportWrapper("edax_init", 1);
 
 var _edax_analyze = Module["_edax_analyze"] = createExportWrapper("edax_analyze", 3);
+
+var _edax_analyze_progress = Module["_edax_analyze_progress"] = createExportWrapper("edax_analyze_progress", 4);
 
 var _htonl = createExportWrapper("htonl", 1);
 
