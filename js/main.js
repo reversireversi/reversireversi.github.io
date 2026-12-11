@@ -39,6 +39,7 @@ const store = {
 let states = [initialState()];
 let cursor = 0;
 const cur = () => states[cursor];
+let showMoveNo = store.get('showMoveNo', true); // "Show move number" (Analyse): "Black to move (1)"
 
 // ---------- DOM ----------
 const $ = (id) => document.getElementById(id);
@@ -199,10 +200,11 @@ function renderStatus() {
   if (st.over) {
     text = black === white ? `Game over: draw ${black}–${white}`
       : `Game over: ${black > white ? 'Black' : 'White'} wins ${Math.max(black, white)}–${Math.min(black, white)}`;
-  } else if (st.passed) {
-    text = `${name(3 - st.toMove)} passes. ${name(st.toMove)} to move`;
   } else {
-    text = `${name(st.toMove)} to move`;
+    // "Show move number": the number of the move to be played (discs on the board - 3, so a pass
+    // does not count; the same numbering as "move 41" in Endgame).
+    const no = showMoveNo ? ` (${black + white - 3})` : '';
+    text = (st.passed ? `${name(3 - st.toMove)} passes. ` : '') + `${name(st.toMove)} to move${no}`;
   }
   $('status').textContent = text;
 
@@ -2699,6 +2701,8 @@ function setJitter(v) {
 $('opt-jitter').value = store.get('discJitter', 'off');
 setJitter($('opt-jitter').value);
 $('opt-jitter').onchange = (e) => { store.set('discJitter', e.target.value); setJitter(e.target.value); };
+$('opt-move-no').checked = showMoveNo;
+$('opt-move-no').onchange = (e) => { showMoveNo = e.target.checked; store.set('showMoveNo', showMoveNo); render(); };
 
 $('btn-load').onclick = () => {
   const { states: parsed, error } = parseTranscript($('transcript').value);

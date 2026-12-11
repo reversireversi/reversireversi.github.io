@@ -195,11 +195,6 @@
         <div class="options">
           <button id="btn-new" class="wide">New game</button>
           <label class="toggle"><input type="checkbox" id="opt-hints" checked> Show legal moves</label>
-          <label class="toggle" title="Place discs a little off-centre in their squares, as on a real board">Disc placement
-            <select id="opt-jitter">
-              <option value="off">Centred</option><option value="slight">Slightly random</option><option value="strong">More random</option>
-            </select>
-          </label>
         </div>
         <div class="section-title">Transcript</div>
         <textarea id="transcript" spellcheck="false" placeholder="Paste a game, e.g. f5d6c3d3c4f4"></textarea>
@@ -210,6 +205,14 @@
           <span class="msg" id="msg"></span>
         </div>
         <div class="add-review" id="add-review" hidden></div>
+        <div class="options view-opts">
+          <label class="toggle" title="Place discs a little off-centre in their squares, as on a real board">Disc placement
+            <select id="opt-jitter">
+              <option value="off">Centred</option><option value="slight">Slightly random</option><option value="strong">More random</option>
+            </select>
+          </label>
+          <label class="toggle" title="Add the move number to 'Black to move' / 'White to move' above the board, in every tab, e.g. 'Black to move (1)' at the start"><input type="checkbox" id="opt-move-no"> Show move number</label>
+        </div>
       </div>
 
       <div class="engine">

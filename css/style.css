@@ -229,6 +229,7 @@ button:disabled { opacity: .4; cursor: default; }
 
 .nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
 .options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 18px; }
+.options.view-opts { margin-top: 12px; } /* Disc placement and Show move number, under Load / Copy / Add to review */
 .toggle { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
 .toggle input { accent-color: var(--accent); }
 
