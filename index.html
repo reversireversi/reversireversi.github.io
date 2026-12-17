@@ -205,6 +205,16 @@
           <span class="msg" id="msg"></span>
         </div>
         <div class="add-review" id="add-review" hidden></div>
+        <!-- Score graph of the game on the board (score-graph.js) -->
+        <div class="score-graph">
+          <div class="sg-head">
+            <span class="section-title">Score graph</span>
+            <label class="toggle" title="Edax level for moves out of the book (positions with few empty squares are solved exactly)">Level <select id="opt-graph-level"></select></label>
+          </div>
+          <svg id="sg-svg" viewBox="0 0 600 150" role="img" aria-label="Score after each move, Black's point of view"></svg>
+          <div class="sg-legend"><span class="sg-key book"></span>In book <span class="sg-key leaf"></span>Leaf <span class="sg-key oob"></span>Out of book (Edax) · + = Black ahead</div>
+          <div class="sg-status" id="sg-status"></div>
+        </div>
         <div class="options view-opts">
           <label class="toggle" title="Place discs a little off-centre in their squares, as on a real board">Disc placement
             <select id="opt-jitter">

@@ -13,6 +13,7 @@ import { dbGet, dbPut, dbDelete, dbRead, dbWriter, askPersist } from './device-s
 import { initKifu } from './kifu.js';
 import { initThor, thorMove } from './thor.js';
 import { initTourney } from './tourney.js';
+import { initScoreGraph } from './score-graph.js';
 
 // Offline support and "Add to Home Screen" app (see sw.js).
 if ('serviceWorker' in navigator && window.isSecureContext) {
@@ -40,6 +41,7 @@ let states = [initialState()];
 let cursor = 0;
 const cur = () => states[cursor];
 let showMoveNo = store.get('showMoveNo', true); // "Show move number" (Analyse): "Black to move (1)"
+let scoreGraph = null; // Analyse: score graph (set up at the end, see initScoreGraph)
 
 // ---------- DOM ----------
 const $ = (id) => document.getElementById(id);
@@ -245,6 +247,7 @@ function render(animate = false) {
   const ar = $('add-review');
   if (!ar.hidden && ar.pos !== cur()) ar.hidden = true; // "Add to review" message is for another position
   requestAnalysis();
+  if (scoreGraph && mode === 'analyse') scoreGraph.update();
 }
 
 // ---------- Edax analysis ----------
@@ -2828,6 +2831,21 @@ $('btn-home-predict').onclick = () => { showHome(false); thor.showPage(true); to
 $('btn-predict-back').onclick = () => { thor.showPage(false); showHome(true); };
 $('btn-home').onclick = () => showHome(true);
 $('btn-vs-stop').onclick = () => { clearTimeout(T.timer); T.lineId++; T.phase = 'idle'; T.vs = null; renderVs(); setFeedback('Back to the usual trainer: press <b>Next line</b> or <b>Start</b>.'); showButtons('btn-train-start'); };
+
+// Analyse: score graph of the game on the board (see score-graph.js). Its Edax work runs only
+// while Analyse is shown (and the app is in view); it carries on when you come back.
+scoreGraph = initScoreGraph({
+  $, store, sqName,
+  getStates: () => states,
+  getCursor: () => cursor,
+  jump: (i) => { cursor = i; render(); },
+  probe: (st) => probe(st),
+  bookKey: () => (book ? String(book.id) : ''),
+  savedExact: (b) => (savedSolves[b] ? Math.max(...savedSolves[b].split(',').map((s) => Number(s.split(':')[1]))) : null),
+  exactLimit: EXACT_LIMIT,
+  active: () => mode === 'analyse' && !document.hidden && !document.body.classList.contains('home-view'),
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && mode === 'analyse') scoreGraph.update(); });
 
 render();
 setMode('train'); // the app opens on Train

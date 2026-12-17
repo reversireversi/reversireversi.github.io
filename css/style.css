@@ -605,6 +605,26 @@ button.save-review { padding: 1px 6px; font-size: 10px; line-height: 1.4; border
 .backup-info .bad { color: #ff6f61; }
 .backup-info .good { color: #2fbf7a; }
 
+/* Score graph (Analyse) */
+.score-graph { margin-top: 12px; }
+.sg-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sg-head .section-title { margin: 0; }
+.sg-head select { margin-left: 4px; }
+#sg-svg { display: block; width: 100%; height: 150px; margin-top: 6px; cursor: pointer; touch-action: manipulation; }
+#sg-svg .sg-black { fill: rgba(0, 0, 0, .35); }
+#sg-svg .sg-white { fill: rgba(255, 255, 255, .10); }
+#sg-svg .sg-grid { stroke: rgba(255, 255, 255, .10); stroke-width: 1; vector-effect: non-scaling-stroke; }
+#sg-svg .sg-grid.zero { stroke: rgba(255, 255, 255, .35); }
+#sg-svg .sg-ax { fill: var(--muted); font-size: 10px; }
+#sg-svg .sg-cur { stroke: #fff; stroke-width: 1; stroke-dasharray: 3 3; opacity: .7; vector-effect: non-scaling-stroke; }
+#sg-svg .sg-line { stroke-width: 2; vector-effect: non-scaling-stroke; }
+#sg-svg .sg-pt.cur { stroke: #fff; stroke-width: 1.5; }
+#sg-svg .sg-hit { fill: transparent; }
+.sg-legend, .sg-status { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.sg-key { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 4px 0 8px; vertical-align: -1px; }
+.sg-key:first-child { margin-left: 0; }
+.sg-key.book { background: #2fbf7a; } .sg-key.leaf { background: #f0a030; } .sg-key.oob { background: #ff6f61; }
+
 /* Background solve list (bottom of Train and Endgame) */
 .bg-box { margin-top: 18px; }
 .bg-box > button { width: 100%; }

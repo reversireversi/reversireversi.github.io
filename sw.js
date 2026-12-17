@@ -23,6 +23,7 @@ const APP_FILES = [
   'js/pairing.js',
   'js/matching.js',
   'js/tourney.js',
+  'js/score-graph.js',
   'js/umigame-worker.js',
   'js/endgame-worker.js',
   'engine/edax-worker.js',
