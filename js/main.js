@@ -2233,7 +2233,9 @@ async function trainClick(sq) {
   const key = book.recordKey(info.index);
   const undo = T.retrying ? null : { key, prev: srsBook.get(key) }; // lets Accept revert this record
   if (!T.retrying) {
+    const also = reviewAlso(srsBook, key);
     const fixed = recordReview(srsBook, key, lineSoFar(), T.lineColor, correct);
+    undo.also = recordAlso(srsBook, also, correct);
     posStats.record(key, lineSoFar(), T.lineColor, !correct ? 'x' : warn ? 'w' : 'c', toStored(sq, info.symmetry));
     if (fixed) posStats.flag(key, FLAG_FIXED);
     T.line.total++; T.session.total++;
@@ -2296,6 +2298,24 @@ function mistakeCount(key, inline = false, line = '') {
     + `<button class="link" data-open="${key}" data-line="${line}">Open in Analyse with the moves you played</button>`;
   const btns = reviewButtons({ key, line: line || lineSoFar(), color: T.lineColor, mistake: !inline });
   return inline ? ` ${text}${btns}` : `<span class="sub">${text}${btns}</span>`;
+}
+
+// A review saved with the trainer to move (a line that left the book on the trainer's turn, then
+// saved) is answered one position later, after the trainer's reply. That first answer is recorded
+// on the saved review too, so it moves up a box (or back to Box 0) like any review; otherwise it
+// would stay due for ever. Returns the review's key, or null. Call before the answer is played.
+function reviewAlso(srs, key) {
+  const r = T.review;
+  if (!r || !r.key || r.key === key || cursor !== T.reviewPly + 1 || !srs.has(r.key)) return null;
+  const at = states[T.reviewPly];
+  return at && at.toMove !== T.lineColor ? r.key : null;
+}
+// Records the answer on that saved review as well (its own line kept). Returns the undo for Accept.
+function recordAlso(srs, also, correct) {
+  if (!also) return null;
+  const prev = srs.get(also);
+  recordReview(srs, also, prev.line, prev.color, correct);
+  return { key: also, prev };
 }
 
 // Records an answer in the review list; true if it moved the position up from Box 0 ("fixed").
@@ -2381,6 +2401,7 @@ async function endClick(st, sq) {
   const key = train ? exactKey(st) : toEdaxBoard(st.board, st.toMove);
   const undo = T.retrying ? null : { key, prev: srs.get(key) };
   if (!T.retrying) {
+    undo.also = recordAlso(srs, reviewAlso(srs, key), correct);
     if (train) { // Train's review list and answer history (Most mistakes, Training history)
       const fixed = recordReview(srs, key, lineSoFar(), T.lineColor, correct);
       posStats.record(key, lineSoFar(), T.lineColor, correct ? 'c' : 'x', sq);
@@ -2646,6 +2667,10 @@ $('btn-train-accept').onclick = () => {
   if (undo) {
     // Undo the miss, then record it as a correct answer (moves a due review up a box).
     srsNow().put(undo.key, undo.prev);
+    if (undo.also) { // a review saved with the trainer to move, answered here: correct after all
+      srsNow().put(undo.also.key, undo.also.prev);
+      recordAlso(srsNow(), undo.also.key, true);
+    }
     const fixed = recordReview(srsNow(), undo.key, lineSoFar(), T.lineColor, true);
     if (undo.removed) srsNow().remove(undo.key); // "Remove from review" was pressed after the mistake
     if (mode === 'train') {
