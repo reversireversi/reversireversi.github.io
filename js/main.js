@@ -812,6 +812,7 @@ const T = {
   tol: store.get('notExactTol', 2),       // not-exact Edax scores: within this many discs counts as correct
   lineColor: BLACK,
   retrying: false,
+  warnRetry: null, // after an Umigame warning, until your next answer: { states, cursor } of the position answered
   review: null,           // review item being replayed, if any
   line: { correct: 0, total: 0 },
   session: { correct: 0, total: 0 },
@@ -1287,10 +1288,11 @@ function saveTab() {
     Object.assign(s, {
       phase: T.phase, fb: fb.innerHTML, fbClass: fb.className, buttons: BUTTONS.filter((id) => !$(id).hidden),
       anchor: T.anchor, last: T.last, lastWarn: T.lastWarn, line: T.line, retrying: T.retrying,
-      review: T.review, reviewPly: T.reviewPly, lineColor: T.lineColor, oob: T.oob,
+      review: T.review, reviewPly: T.reviewPly, lineColor: T.lineColor, oob: T.oob, warnRetry: T.warnRetry,
     });
   }
   tabState[mode] = s;
+  T.warnRetry = null; // the other tab has its own
 }
 // Restore the line saved for the current (training) tab. Returns false if there is none.
 function restoreTrainTab() {
@@ -1299,6 +1301,7 @@ function restoreTrainTab() {
   Object.assign(T, {
     phase: s.phase, anchor: s.anchor, last: s.last, lastWarn: s.lastWarn, line: s.line,
     retrying: s.retrying, review: s.review, reviewPly: s.reviewPly, lineColor: s.lineColor, oob: !!s.oob,
+    warnRetry: s.warnRetry || null,
   });
   $('train-feedback').innerHTML = s.fb;
   $('train-feedback').className = s.fbClass;
@@ -1862,6 +1865,7 @@ function startLine() {
   T.phase = 'idle';
   T.anchor = null;
   T.last = null;
+  T.warnRetry = null;
   clearMarks();
   T.lineId++;
   if (!book) { setFeedback('Open your book first.', 'bad'); return; }
@@ -2030,7 +2034,7 @@ function endLine(reason) {
   setAnchor();
   const offer = reason === OUT_OF_BOOK && mode === 'train' && !exactLine() ? oobOffer() : '';
   setFeedback(`${lastHtml()}${reason}${result}${lastBook}${offer}<span class="sub">This line: ${l.correct}/${l.total} correct.</span>`, 'end');
-  showButtons('btn-train-next', 'btn-train-copy');
+  showButtons(...(T.warnRetry ? ['btn-train-retry'] : []), 'btn-train-next', 'btn-train-copy');
   renderTrainStats();
   renderExplore();
   requestAnalysis();
@@ -2100,7 +2104,7 @@ function userTurn(intro = '') {
   }
   T.phase = 'user';
   setFeedback(lastHtml() + `${intro ? intro + '<br>' : ''}Your move as <b>${colorName(T.lineColor)}</b>: find the best move.`);
-  showButtons('btn-train-next');
+  showButtons(...(T.warnRetry ? ['btn-train-retry'] : []), 'btn-train-next');
 }
 
 function trainerTurn() {
@@ -2210,6 +2214,7 @@ async function trainClick(sq) {
   if (T.phase !== 'user') return;
   const st = cur();
   if (!playMove(st, sq)) return;
+  if (T.warnRetry) { T.warnRetry = null; showButtons('btn-train-next'); } // Retry after a warning: only until the next answer
   if (exactLine()) { endClick(st, sq); return; }
   const info = probe(st);
   T.phase = 'checking';
@@ -2248,6 +2253,10 @@ async function trainClick(sq) {
     setFeedback(`<b>${sqName(sq)}${sc(r.score)}</b>: ${verdict}.`
       + (warn ? `<span class="sub">${warn}</span>`
         : others.length ? `<span class="sub">Also best: ${others.join(', ')}</span>` : ''), warn ? 'warn' : 'good');
+    if (warn) { // Retry plays this position again (until your next answer); the warning stays recorded
+      T.warnRetry = { states: states.slice(0, cursor + 1), cursor };
+      showButtons('btn-train-retry', 'btn-train-next');
+    }
     pushMove(sq);
     T.phase = 'trainer';
     T.timer = setTimeout(trainerTurn, 650);
@@ -2597,6 +2606,7 @@ $('btn-train-copy').onclick = async () => {
   setTimeout(() => { btn.textContent = 'Copy transcript with colour'; }, 1500);
 };
 $('btn-train-retry').onclick = () => {
+  if (T.warnRetry && T.phase !== 'wrong' && T.phase !== 'checking') { retryWarning(); return; }
   if (T.phase !== 'wrong') return;
   restoreAnchor();
   clearMarks();
@@ -2606,6 +2616,26 @@ $('btn-train-retry').onclick = () => {
   setFeedback('Try again: find the best move.');
   showButtons('btn-train-next');
 };
+// Retry after an Umigame warning: back to the position you answered (your move and the trainer's
+// reply are taken back). The warning stays recorded; the new try is practice only, as after a mistake.
+function retryWarning() {
+  const w = T.warnRetry;
+  T.warnRetry = null;
+  clearTimeout(T.timer);
+  T.lineId++; // a pending trainer move is dropped
+  T.anchor = null;
+  clearMarks();
+  states = w.states.slice();
+  cursor = w.cursor;
+  T.retrying = true;
+  T.last = null;
+  T.lastWarn = false;
+  T.phase = 'user';
+  render();
+  renderExplore();
+  setFeedback('Try again: find the best move.<span class="sub">Your first answer stays recorded as correct with warning.</span>');
+  showButtons('btn-train-next');
+}
 // Accept: treat the move as correct after all, undo the review entry and continue the line with it.
 $('btn-train-accept').onclick = () => {
   if (T.phase !== 'wrong' || !T.anchor || !T.anchor.marks) return;
